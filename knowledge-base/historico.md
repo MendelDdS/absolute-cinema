@@ -394,8 +394,18 @@ Cada dia tem as seções: **Feito**, **Decisões**, **Conceitos estudados**, **P
   - `BookingPersistenceAdapterIntegrationTest`: ida e volta; assento em comum (`A2`) rejeitado e a segunda reserva desfeita por inteiro; assento de reserva `EXPIRED` liberado; assento fora da sessão → `DataIntegrityViolationException` (não traduzida).
 - O teste de conflito foi visto falhando com `DataIntegrityViolationException` antes da tradução no adapter.
 - 42 testes passando no booking.
+- 7.2, Parte 3 (caso de uso):
+  - `BookingPolicy(Duration holdDuration)` no domínio (rejeita prazo não positivo) + `BookingPolicyTest` (borda: `Duration.ZERO`);
+  - `TimeConfig` (`Clock.systemUTC()`) e `BookingConfig` (lê `booking.hold-duration: PT10M` e cria o `BookingPolicy`);
+  - `NotFoundException` (abstrata) e `SessionNotFoundException` em `application/exception`;
+  - `HoldSeatsUseCase` + `HoldSeatsCommand` (tipos do JDK), `HoldSeatsService` (`@Transactional`) e o fake `InMemoryBookingRepository`;
+  - `HoldSeatsServiceTest`: reserva com `expiresAt` exato (prova o prazo e o `Clock`), sessão inexistente, código de assento inválido sem salvar nada.
+- 46 testes passando no booking.
 
 ### Conceitos estudados
+- **Objetivo do `BookingPolicy`:** levar um valor configurável (o prazo do hold) do `application.yaml` até o service sem a `application` depender do Spring para ler configuração. Caminho: YAML → `BookingConfig` (`@Value` + `Duration.parse`) → bean → construtor do service → `Booking.hold`. Um tipo com nome próprio evita a ambiguidade de um bean `Duration` genérico e valida o valor na subida da aplicação.
+- **Duração ISO 8601:** `PT10M` = 10 minutos (`P` abre a duração, `T` marca a parte de horas); `PT1H30M` = 1 h 30 min.
+- **`@Transactional` no service mesmo com uma escrita só:** o service é a fronteira do "tudo ou nada" do caso de uso. Sem a anotação, cada chamada de repositório tem a sua transação; na 7.6, status da reserva e linha do outbox ficariam em transações separadas (dual write).
 - **Índice único parcial:** a unicidade vale só para as linhas que atendem ao `WHERE`. Reservas encerradas mantêm as linhas (histórico) sem bloquear o assento.
 - **Campos `final` em entidade JPA:** o Hibernate cria a entidade pelo construtor vazio e preenche os campos por reflexão; `final` exige valor em todo construtor e a especificação do JPA proíbe campos persistentes `final`. A imutabilidade fica no domínio; a entidade é só o formato da tabela.
 - **`@Embeddable` em `@ElementCollection`:** classe sem `@Id` cujas instâncias viram linhas da tabela da coleção; usado quando cada item tem mais de uma coluna.
@@ -407,9 +417,11 @@ Cada dia tem as seções: **Feito**, **Decisões**, **Conceitos estudados**, **P
 - **`status` como `String` na entidade:** a entidade não depende do domínio; a conversão fica só no mapper.
 - **Tradução só pelo SQLState `23505`, sem o nome do índice:** ler o nome exigiria `PSQLException`, e o driver está com `scope` `runtime`. Nesse `save`, o único `23505` possível é o do índice. Custo: um índice único novo nessas tabelas exigirá checagem mais precisa.
 - **`session_id` repetido em `booking_seats`:** o índice só usa colunas da própria tabela.
+- **`hold` devolve `BookingId`:** o controller da Parte 4 precisa dele para o `Location`; o `register` da 7.1 devolve `void` porque lá o ID vem no evento.
+- **Sem `try/catch` da `SeatsUnavailableException` no service:** ela atravessa o service, desfaz a transação e vira 409 na Parte 4.
 
 ### Pendências
-- 7.2, Parte 3 (caso de uso `HoldSeats`), Parte 4 (web).
+- 7.2, Parte 4 (web: `POST /bookings`, `GET /bookings/{id}`, `GlobalExceptionHandler`).
 - Ao consumir um tópico novo (7.6), criar também o `<tópico>.dlq`.
 - Exercício `returnsEmptyForUnknownSession` no `SessionPersistenceAdapterIntegrationTest`.
 - Seção 10: limpeza das linhas publicadas do outbox.
