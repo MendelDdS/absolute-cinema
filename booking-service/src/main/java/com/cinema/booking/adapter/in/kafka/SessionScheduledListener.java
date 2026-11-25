@@ -15,14 +15,14 @@ import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 
 @Component
-public class SessionScheduledListener {
+class SessionScheduledListener {
     private static final Logger log = LoggerFactory.getLogger(SessionScheduledListener.class);
 
     private final RegisterSessionUseCase registerSession;
     private final JsonMapper jsonMapper;
     private final ProcessedEventInbox inbox;
 
-    public SessionScheduledListener(RegisterSessionUseCase registerSession, JsonMapper jsonMapper, ProcessedEventInbox inbox) {
+    SessionScheduledListener(RegisterSessionUseCase registerSession, JsonMapper jsonMapper, ProcessedEventInbox inbox) {
         this.registerSession = registerSession;
         this.jsonMapper = jsonMapper;
         this.inbox = inbox;
