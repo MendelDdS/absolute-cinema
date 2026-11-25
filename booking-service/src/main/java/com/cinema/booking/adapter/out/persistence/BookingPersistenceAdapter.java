@@ -1,6 +1,5 @@
 package com.cinema.booking.adapter.out.persistence;
 
-import com.cinema.booking.adapter.out.persistence.entity.BookingJpaEntity;
 import com.cinema.booking.adapter.out.persistence.mapper.BookingPersistenceMapper;
 import com.cinema.booking.adapter.out.persistence.repository.BookingJpaRepository;
 import com.cinema.booking.application.port.out.BookingRepository;
