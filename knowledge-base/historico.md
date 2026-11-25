@@ -346,3 +346,73 @@ Cada dia tem as seções: **Feito**, **Decisões**, **Conceitos estudados**, **P
 - Aviso do Mockito sobre carregamento dinâmico de agente: configurar `-javaagent` no surefire.
 - Testes de integração de filmes e salas, se valer a pena.
 - Pendências antigas: asserts extras em `failsWhenRoomNotFound`; renomear `acceptTitleAtMaxLength`; teste de "não encontrado" em `SessionQueryService.get`; UUID v7; nome do `transaction-service`.
+
+## 2026-11-24
+
+### Feito
+- 7.1, Parte 4b (retry e DLQ):
+  - `KafkaConfig` do booking: tópico `catalog.session.scheduled.dlq` (`NewTopic`, 1 partição) e `DefaultErrorHandler` com `DeadLetterPublishingRecoverer`;
+  - `FixedBackOff(1000, 2)`: até 3 tentativas com 1 s de intervalo; `JacksonException`, `IllegalArgumentException` e `DomainException` vão direto para a DLQ;
+  - constante `KafkaTopics.SESSION_SCHEDULED_DLQ`; `SessionScheduledListener` passou a ser package-private;
+  - testes: JSON inválido vai para a DLQ com os headers `eventId` e de tópico original, o consumer segue (sessão marcadora) e o inbox não fica marcado; assento inválido (`a1`) vai para a DLQ e nenhuma sessão é salva.
+- 7.1 concluída. 28 testes passando no booking (`./mvnw clean test`).
+- 7.2 planejada: decisões registradas no plano (seção 7).
+- 7.2, Parte 1 (domínio): `BookingId`, `BookingStatus` (os cinco status) e `Booking` com `hold(session, seats, holdDuration, clock)` e `restore`. `BookingTest` com 5 testes, vistos falhando com `UnsupportedOperationException` antes da implementação. 33 testes passando no booking.
+
+### Conceitos estudados
+- **Erro permanente × transitório:** JSON inválido, header ausente e dado que o domínio rejeita falham igual em toda tentativa; repetir só atrasa a fila. Falhas de infraestrutura (banco fora do ar) podem passar na próxima tentativa, então só elas usam o retry.
+- **Rollback desfaz a marcação do inbox:** a mensagem que foi para a DLQ não fica registrada em `processed_events`; se for corrigida e reenviada com o mesmo `eventId`, será processada.
+- **Partição `-1` no destino da DLQ:** o padrão do Spring publica na mesma partição da mensagem original, o que exige que a DLQ tenha pelo menos tantas partições quanto o tópico de origem. Com `-1`, o Kafka escolhe a partição.
+- **Mensagem de erro como pista:** `Assentos inexistentes na sessão: []` mostrava a exceção lançada com a lista vazia, ou seja, a condição estava invertida (faltava o `!`). Uma condição invertida numa regra de validação derruba os testes de caminho feliz e os de outras regras ao mesmo tempo.
+- **Um teste de rejeição quebra uma regra só:** o `rejectsSessionAlreadyStarted` usava `Z9`, que também é inválido; passava só por causa da ordem das checagens no `hold`.
+- **`requireNonNull` em todos os campos do construtor:** o `restore` recebe o que o mapper passar; sem a checagem, um campo esquecido vira um `NullPointerException` longe da causa.
+
+### Decisões
+- **Sufixo `.dlq`** (o padrão do Spring é `-dlt`): é o nome definido no plano, seção 1.
+
+### Problemas e soluções
+- Contexto não subia com `required a single bean, but 2 were found`: havia um `Session2PersistenceAdapter.class` em `target/classes` sem fonte em `src/` (sobra de uma renomeação). Nem o Maven nem o IntelliJ apagam `.class` órfão numa compilação incremental. Resolvido com `./mvnw clean test`; no IntelliJ, o equivalente é **Build > Rebuild Project**.
+
+### Pendências
+- 7.2, Parte 2 (persistência da reserva).
+- Ao consumir um tópico novo (7.6), criar também o `<tópico>.dlq`: o Kafka não cria tópicos sozinho, e a publicação na DLQ falharia.
+- Exercício `returnsEmptyForUnknownSession` no `SessionPersistenceAdapterIntegrationTest`.
+- Seção 10: limpeza das linhas publicadas do outbox.
+- Aviso do Mockito sobre carregamento dinâmico de agente: configurar `-javaagent` no surefire.
+- Testes de integração de filmes e salas, se valer a pena.
+- Pendências antigas: asserts extras em `failsWhenRoomNotFound`; renomear `acceptTitleAtMaxLength`; teste de "não encontrado" em `SessionQueryService.get`; UUID v7; nome do `transaction-service`.
+
+## 2026-11-25
+
+### Feito
+- 7.2, Parte 2 (persistência da reserva):
+  - `BookingStatus.occupiesSeats()` (`switch` exaustivo, sem `default`) + `BookingStatusTest` com `@EnumSource` (`names` e `mode = EXCLUDE`);
+  - `SeatsUnavailableException` (domínio) e porta `BookingRepository` (`save`, `findById`);
+  - `V3__create_bookings.sql`: `bookings` (`CHECK` com os cinco status) e `booking_seats` (`active`, FK `(session_id, seat_code)` → `session_seats`), índice único parcial `booking_seats_active_uq ... WHERE active`;
+  - `BookingJpaEntity` + `BookingSeatJpaEmbeddable` (`@ElementCollection` de `@Embeddable`), `BookingJpaRepository` com `@EntityGraph`, `BookingPersistenceMapper` (`active` vem de `occupiesSeats()`) e `BookingPersistenceAdapter` (`saveAndFlush` + SQLState `23505` → `SeatsUnavailableException`);
+  - `TRUNCATE` do `IntegrationTest` com as tabelas novas;
+  - `BookingPersistenceAdapterIntegrationTest`: ida e volta; assento em comum (`A2`) rejeitado e a segunda reserva desfeita por inteiro; assento de reserva `EXPIRED` liberado; assento fora da sessão → `DataIntegrityViolationException` (não traduzida).
+- O teste de conflito foi visto falhando com `DataIntegrityViolationException` antes da tradução no adapter.
+- 42 testes passando no booking.
+
+### Conceitos estudados
+- **Índice único parcial:** a unicidade vale só para as linhas que atendem ao `WHERE`. Reservas encerradas mantêm as linhas (histórico) sem bloquear o assento.
+- **Campos `final` em entidade JPA:** o Hibernate cria a entidade pelo construtor vazio e preenche os campos por reflexão; `final` exige valor em todo construtor e a especificação do JPA proíbe campos persistentes `final`. A imutabilidade fica no domínio; a entidade é só o formato da tabela.
+- **`@Embeddable` em `@ElementCollection`:** classe sem `@Id` cujas instâncias viram linhas da tabela da coleção; usado quando cada item tem mais de uma coluna.
+- **`getMostSpecificCause()`:** a exceção do Spring embrulha a do Hibernate, que embrulha a do driver; só a mais profunda (`SQLException`) tem o SQLState.
+- **Teste visto falhando com a mensagem certa:** `duplicate key ... booking_seats_active_uq ... (…, A2)` provou que o índice já protegia e que só faltava a tradução.
+- **`TRUNCATE` com chaves estrangeiras:** o Postgres só trunca uma tabela referenciada se as tabelas que a referenciam estiverem no mesmo comando.
+
+### Decisões
+- **`status` como `String` na entidade:** a entidade não depende do domínio; a conversão fica só no mapper.
+- **Tradução só pelo SQLState `23505`, sem o nome do índice:** ler o nome exigiria `PSQLException`, e o driver está com `scope` `runtime`. Nesse `save`, o único `23505` possível é o do índice. Custo: um índice único novo nessas tabelas exigirá checagem mais precisa.
+- **`session_id` repetido em `booking_seats`:** o índice só usa colunas da própria tabela.
+
+### Pendências
+- 7.2, Parte 3 (caso de uso `HoldSeats`), Parte 4 (web).
+- Ao consumir um tópico novo (7.6), criar também o `<tópico>.dlq`.
+- Exercício `returnsEmptyForUnknownSession` no `SessionPersistenceAdapterIntegrationTest`.
+- Seção 10: limpeza das linhas publicadas do outbox.
+- Aviso do Mockito sobre carregamento dinâmico de agente: configurar `-javaagent` no surefire.
+- Testes de integração de filmes e salas, se valer a pena.
+- Pendências antigas: asserts extras em `failsWhenRoomNotFound`; renomear `acceptTitleAtMaxLength`; teste de "não encontrado" em `SessionQueryService.get`; UUID v7; nome do `transaction-service`.

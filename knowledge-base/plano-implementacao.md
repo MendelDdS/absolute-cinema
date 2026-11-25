@@ -217,7 +217,7 @@ Ordem por fatia:
 ### Fatias (✅ decidido)
 Cada fatia usa a anterior:
 1. **7.0 Preparação ✅:** `application.yaml` (porta 8081, banco 5434, Kafka), configuração de execução no IntelliJ.
-2. **7.1 Projeção de sessões:** consumer de `SessionScheduled` → `sessions` + `session_seats`, idempotente (inbox), retry + DLQ.
+2. **7.1 Projeção de sessões ✅:** consumer de `SessionScheduled` → `sessions` + `session_seats`, idempotente (inbox), retry + DLQ.
 3. **7.2 Reserva (hold):** agregado `Booking`, `POST /bookings`, garantia no banco, 409, teste de concorrência.
 4. **7.3 Mapa de assentos:** `GET /sessions/{id}/seats` com status.
 5. **7.4 Expiração de holds:** job com `Clock`.
@@ -233,20 +233,30 @@ Cada fatia usa a anterior:
 - **Consumir como `String` e converter com `JsonMapper` no listener:** erro de JSON vira exceção no listener e segue o mesmo caminho de retry/DLQ que qualquer outra falha.
 - **Retry + DLQ:** algumas tentativas com intervalo; depois, a mensagem vai para `catalog.session.scheduled.dlq`, criado pelo booking (quem produz no tópico o cria).
 
+### Decisões da 7.2 (✅ decidido)
+- **Uma reserva agrupa vários assentos da mesma sessão:** pagamento, expiração e cancelamento valem para o conjunto (tudo ou nada). Com uma reserva por assento, o cliente pagaria N reservas e uma poderia expirar sem as outras.
+- **Sem identificação do cliente por ora:** o plano não prevê autenticação; o `bookingId` (UUID aleatório, não adivinhável) funciona como comprovante. Custo: quem tem o ID pode pagar ou cancelar. Revisitar se entrar autenticação.
+- **`Booking.hold(session, seats, holdDuration, clock)` recebe a `Session`**, como o `Session.schedule(movie, room, ...)` do catalog: o domínio valida que os assentos existem na sessão e que ela não começou, e o `Booking` guarda só o `SessionId` (3.3).
+- **Os cinco status no enum desde já** (`HELD`, `PAYMENT_PENDING`, `CONFIRMED`, `EXPIRED`, `CANCELLED`): o conjunto está definido acima e o `CHECK` da tabela é escrito uma vez. As transições entram em cada fatia.
+- **Prazo do hold: 10 min, configurável (`booking.hold-duration`)**, com `expiresAt` calculado na criação. Por isso o bean `Clock` entra na 7.2, e não na 7.4. O prazo chega ao service num record do domínio, `BookingPolicy(Duration holdDuration)`, criado como bean no `config`: a `application` não pode usar `@Value` (ArchUnit), e um bean do tipo `Duration` puro ficaria ambíguo assim que surgisse outro.
+- **Garantia no banco: `booking_seats` com índice único parcial `(session_id, seat_code) WHERE active`** e chave estrangeira `(session_id, seat_code)` → `session_seats`. `active` é derivado do status pelo mapper (a regra "quais status ocupam assento" fica no `BookingStatus`). Alternativa descartada: `SELECT ... FOR UPDATE` na sessão + checagem no service, que serializa todas as reservas da sessão (mesmo de assentos diferentes) e deixa a regra só no código.
+- **Conflito = `SeatsUnavailableException extends DomainException`**, lançada pelo adapter ao traduzir a violação do índice → 409. Sem pré-checagem no service: ela não elimina a corrida (só o índice elimina) e custaria uma consulta por reserva; o mapa da 7.3 mostra os ocupados antes da escolha.
+- **Ordem das partes igual à 7.1:** domínio → persistência → caso de uso → web.
+
 ### Domínio
 - `Booking` (agregado): `HELD` → `PAYMENT_PENDING` → `CONFIRMED`; `HELD` → `EXPIRED`; `PAYMENT_PENDING` → `CANCELLED`; `HELD` → `CANCELLED`
 - `SeatHold` / reserva de assento com prazo de expiração
 - Regra: um assento só pode estar em uma reserva ativa por sessão
 
 ### Implementação
-- [ ] Consumer de `SessionScheduled` → projeção local de sessões e assentos (idempotente)
+- [x] Consumer de `SessionScheduled` → projeção local de sessões e assentos (idempotente)
 - [ ] `POST /bookings` (hold) com garantia no banco (constraint parcial / lock) → 409 em conflito
 - [ ] `GET /sessions/{id}/seats` (mapa com status)
 - [ ] `POST /bookings/{id}/payment` → `PAYMENT_PENDING` + `PaymentRequested` via Outbox
 - [ ] Consumer de `PaymentApproved/Rejected` → `CONFIRMED`/`CANCELLED` + `BookingConfirmed` via Outbox
 - [ ] Job de expiração de holds (`Clock` injetado)
 - [ ] `DELETE /bookings/{id}` (cancelamento)
-- [ ] Tabela de eventos processados (idempotência), retry + DLQ
+- [x] Tabela de eventos processados (idempotência), retry + DLQ
 - [ ] Testes de concorrência (dois clientes, mesmo assento)
 
 ---
