@@ -29,7 +29,6 @@ public class SessionJpaEntity {
 
     protected SessionJpaEntity() {}
 
-
     public SessionJpaEntity(UUID id, Instant startsAt, BigDecimal price, List<String> seats) {
         this.id = id;
         this.startsAt = startsAt;
