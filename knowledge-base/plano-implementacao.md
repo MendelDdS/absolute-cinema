@@ -241,6 +241,7 @@ Cada fatia usa a anterior:
 - **Prazo do hold: 10 min, configurável (`booking.hold-duration`)**, com `expiresAt` calculado na criação. Por isso o bean `Clock` entra na 7.2, e não na 7.4. O prazo chega ao service num record do domínio, `BookingPolicy(Duration holdDuration)`, criado como bean no `config`: a `application` não pode usar `@Value` (ArchUnit), e um bean do tipo `Duration` puro ficaria ambíguo assim que surgisse outro.
 - **Garantia no banco: `booking_seats` com índice único parcial `(session_id, seat_code) WHERE active`** e chave estrangeira `(session_id, seat_code)` → `session_seats`. `active` é derivado do status pelo mapper (a regra "quais status ocupam assento" fica no `BookingStatus`). Alternativa descartada: `SELECT ... FOR UPDATE` na sessão + checagem no service, que serializa todas as reservas da sessão (mesmo de assentos diferentes) e deixa a regra só no código.
 - **Conflito = `SeatsUnavailableException extends DomainException`**, lançada pelo adapter ao traduzir a violação do índice → 409. Sem pré-checagem no service: ela não elimina a corrida (só o índice elimina) e custaria uma consulta por reserva; o mapa da 7.3 mostra os ocupados antes da escolha.
+- **Assentos inseridos em ordem fixa** (o `BookingPersistenceMapper` ordena por código): reservas simultâneas com assentos em comum em ordens opostas formavam deadlock no índice (`40P01` → 500, após 1 s de espera). Com a mesma ordem em todas as transações, o perdedor espera o vencedor e recebe `23505` → 409. Alternativas descartadas: retry no deadlock (mantém a espera) e traduzir `40P01` para 409 (mascara outros deadlocks).
 - **Ordem das partes igual à 7.1:** domínio → persistência → caso de uso → web.
 
 ### Domínio
@@ -250,14 +251,14 @@ Cada fatia usa a anterior:
 
 ### Implementação
 - [x] Consumer de `SessionScheduled` → projeção local de sessões e assentos (idempotente)
-- [ ] `POST /bookings` (hold) com garantia no banco (constraint parcial / lock) → 409 em conflito
+- [x] `POST /bookings` (hold) com garantia no banco (constraint parcial / lock) → 409 em conflito
 - [ ] `GET /sessions/{id}/seats` (mapa com status)
 - [ ] `POST /bookings/{id}/payment` → `PAYMENT_PENDING` + `PaymentRequested` via Outbox
 - [ ] Consumer de `PaymentApproved/Rejected` → `CONFIRMED`/`CANCELLED` + `BookingConfirmed` via Outbox
 - [ ] Job de expiração de holds (`Clock` injetado)
 - [ ] `DELETE /bookings/{id}` (cancelamento)
 - [x] Tabela de eventos processados (idempotência), retry + DLQ
-- [ ] Testes de concorrência (dois clientes, mesmo assento)
+- [x] Testes de concorrência (dois clientes, mesmo assento)
 
 ---
 

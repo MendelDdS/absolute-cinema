@@ -439,6 +439,12 @@ Cada dia tem as seções: **Feito**, **Decisões**, **Conceitos estudados**, **P
   - `GlobalExceptionHandler` (estende `ResponseEntityExceptionHandler`, responde com `ProblemDetail`): `DomainException` → 400, `NotFoundException` → 404, `SeatsUnavailableException` → 409;
   - `BookingControllerIntegrationTest` (`MockMvcTester`): ida e volta pelo `Location`, assento já reservado (409), assento fora da sessão (400), `seatCodes` ausente (400), sessão inexistente (404), reserva inexistente (404).
 - 52 testes passando no booking (`./mvnw clean test`).
+- 7.2, Parte 5 (concorrência), em `HoldSeatsConcurrencyIntegrationTest`, no nível do caso de uso (o `HoldSeatsUseCase` do Spring, com a transação real):
+  - 5a: 5 reservas simultâneas do `A1` → uma aceita, 4 `SeatsUnavailableException`, uma linha só em `bookings`. Passou de primeira;
+  - 5b: `[A1, A2]` contra `[A2, A1]`, `@RepeatedTest(20)` → visto falhando (18 de 20 na execução do Claude, 20 de 20 na do usuário) com `CannotAcquireLockException: deadlock detected`;
+  - correção no `BookingPersistenceMapper`: assentos ordenados (`.sorted()`) antes de virar linhas de `booking_seats`, com comentário explicando o motivo. 3 execuções seguidas da classe, 21 de 21, nenhum deadlock;
+  - comentário do SQLState no `BookingPersistenceAdapter` corrigido (falava de `exclusion_violation` e `sessions_no_overlap`, herança do catalog).
+- **7.2 concluída.** 73 testes passando no booking (`./mvnw clean test`).
 
 ### Conceitos estudados
 - **O handler mais específico vence:** `SeatsUnavailableException` herda de `DomainException` e mesmo assim cai no handler de 409. O Spring escolhe o `@ExceptionHandler` cujo tipo está mais perto da exceção na hierarquia; a ordem dos métodos na classe não importa.
@@ -446,17 +452,28 @@ Cada dia tem as seções: **Feito**, **Decisões**, **Conceitos estudados**, **P
 - **`@NotNull` basta em `seatCodes`:** lista vazia e código nulo já viram `DomainException` (400) no `Booking` e no `SeatCode`; `@NotEmpty` repetiria a regra fora do domínio.
 - **Um teste de rejeição quebra uma regra só (de novo):** o teste de sessão inexistente usava `Z9`, que também é inválido, e só passava pela ordem das checagens no service.
 - **Verificar o status protege o teste:** com o `]` faltando no JSON, o teste de sessão inexistente recebeu 400 em vez de 404. O `hasStatus` acusou o erro na própria linha.
+- **Condição de corrida:** duas operações ao mesmo tempo cujo resultado depende de quem chega primeiro. Um teste sequencial (`rejectsSeatAlreadyHeld`) nunca abre duas transações juntas.
+- **Disparo simultâneo:** `ExecutorService` em try-with-resources (o `close()` espera as tarefas, Java 19+), `CountDownLatch` como portão (todas param no `await()`, o `countDown()` solta juntas) e `Future.state()`/`exceptionNow()` para ler o resultado sem `try/catch`. Tentativas ≤ pool do Hikari (10), senão as threads esperam conexão e voltam a ser sequenciais.
+- **Prova de sobreposição no log:** os 4 `duplicate key` da 5a saíram no mesmo milissegundo, de threads diferentes. As perdedoras ficaram esperando a transação da vencedora terminar ("ShareLock on transaction") e falharam juntas no commit dela.
+- **Deadlock:** duas transações esperando uma pela outra. Com `[A1, A2]` × `[A2, A1]`, cada uma insere o primeiro assento e espera o da outra no índice único. O Postgres detecta após o `deadlock_timeout` (1 s) e aborta uma com `40P01`, que o Spring traduz para `CannotAcquireLockException`, não `DataIntegrityViolationException` (por isso o adapter não traduzia).
+- **Ordem fixa de travamento impede qualquer ciclo:** com inserção em ordem crescente, uma transação só espera por um assento maior que todos os que segura. Um ciclo exigiria valores crescendo sem parar e voltando ao início, o que é impossível. Exemplo do usuário: `[A1, A2, B2, Z2]` × `[Z2]` não é deadlock, porque só T1 espera; T2 termina e T1 recebe `23505` (409). A ordem não decide quem ganha, só garante que o perdedor recebe 409 sem esperar 1 s.
+- **Ordem no mapper, não no domínio:** a ordem não é regra de negócio, é consequência de como o Postgres trava o índice. Qualquer ordem total serve (`A10` antes de `A2` não importa).
+- **Teste de concorrência é probabilístico:** não força a intercalação; o latch e as repetições só aumentam a chance. Antes da correção, 2 de 20 repetições passaram por sorte; por isso a correção foi conferida com várias execuções.
 
 ### Problemas e soluções
 - **`.formatted(sessionId)` em vez de `.formatted(sessionId.value())`:** o JSON saiu com `"SessionId[value=...]"` (o `toString` do record) e a resposta foi `Failed to read request`. Num JSON montado à mão, passar sempre o valor do record de ID.
 - **Arquivos `AM` no `git status`:** foram adicionados ao stage ainda como esqueletos (`A`) e alterados depois (`M`). O stage guarda a versão do momento do `git add`; é preciso adicionar de novo antes do commit.
 - **Commit com "Amend" marcado no IntelliJ:** o código entrou no commit do histórico, substituindo-o. Como ainda não tinha ido para o GitHub, foi separado com `git reset --soft HEAD~1`, `git restore --staged booking-service`, `git commit -C 6bce562` (recria o commit do histórico com a mensagem original) e um commit novo para o código.
+- **Commit que levou o esqueleto do teste:** o `HoldSeatsConcurrencyIntegrationTest` estava no stage (`A`) com a versão de 4 linhas, e o `git commit` do adapter o incluiu. Refeito com `git reset --soft HEAD~2` + `git restore --staged` antes de cada commit. Lição: antes de commitar, `git diff --cached --stat` mostra exatamente o que vai entrar.
 
 ### Decisões
 - **Teste de concorrência como Parte 5 da 7.2**, antes de marcar o checkbox do `POST /bookings`: o `rejectsSeatAlreadyHeld` grava as reservas em sequência e não prova o que acontece com duas transações simultâneas no mesmo assento, o cenário que o índice único parcial existe para resolver. Resultado esperado: exatamente um 201 e um 409, nenhum 500.
+- **Concorrência testada no caso de uso, não no HTTP:** a disputa é entre transações, e quem abre a transação é o service; o 409 já está coberto no controller. O `MockMvcTester` não tem garantia documentada de uso por várias threads.
+- **Ordenar os assentos no mapper** contra o deadlock (detalhes e alternativas no plano, seção 7).
 
 ### Pendências
-- 7.2, Parte 5 (teste de concorrência).
+- 7.3: `GET /sessions/{id}/seats` (mapa de assentos com status).
+- Opcional: teste de conflito parcial (`[A1, A2, B2, Z2]` × `[Z2]`) na classe de concorrência.
 - Ao consumir um tópico novo (7.6), criar também o `<tópico>.dlq`.
 - Exercício `returnsEmptyForUnknownSession` no `SessionPersistenceAdapterIntegrationTest`.
 - Seção 10: limpeza das linhas publicadas do outbox.
