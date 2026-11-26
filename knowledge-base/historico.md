@@ -428,3 +428,38 @@ Cada dia tem as seções: **Feito**, **Decisões**, **Conceitos estudados**, **P
 - Aviso do Mockito sobre carregamento dinâmico de agente: configurar `-javaagent` no surefire.
 - Testes de integração de filmes e salas, se valer a pena.
 - Pendências antigas: asserts extras em `failsWhenRoomNotFound`; renomear `acceptTitleAtMaxLength`; teste de "não encontrado" em `SessionQueryService.get`; UUID v7; nome do `transaction-service`.
+
+## 2026-11-26
+
+### Feito
+- 7.2, Parte 4 (web):
+  - `BookingController`: `POST /bookings` (201 com `Location: /bookings/{id}`) e `GET /bookings/{id}`;
+  - `HoldSeatsRequest` (`@NotNull` em `sessionId` e `seatCodes`) com `toCommand()`;
+  - leitura: `BookingQueryUseCase`, `BookingQueryService` (`@Transactional(readOnly = true)`), `BookingView.from(Booking)` e `BookingNotFoundException`;
+  - `GlobalExceptionHandler` (estende `ResponseEntityExceptionHandler`, responde com `ProblemDetail`): `DomainException` → 400, `NotFoundException` → 404, `SeatsUnavailableException` → 409;
+  - `BookingControllerIntegrationTest` (`MockMvcTester`): ida e volta pelo `Location`, assento já reservado (409), assento fora da sessão (400), `seatCodes` ausente (400), sessão inexistente (404), reserva inexistente (404).
+- 52 testes passando no booking (`./mvnw clean test`).
+
+### Conceitos estudados
+- **O handler mais específico vence:** `SeatsUnavailableException` herda de `DomainException` e mesmo assim cai no handler de 409. O Spring escolhe o `@ExceptionHandler` cujo tipo está mais perto da exceção na hierarquia; a ordem dos métodos na classe não importa.
+- **Duas mensagens de 400 do `ResponseEntityExceptionHandler`:** `Invalid request content.` = o JSON foi lido, mas a validação (`@Valid`) falhou; `Failed to read request` = o Jackson não conseguiu ler o corpo (JSON malformado ou tipo incompatível).
+- **`@NotNull` basta em `seatCodes`:** lista vazia e código nulo já viram `DomainException` (400) no `Booking` e no `SeatCode`; `@NotEmpty` repetiria a regra fora do domínio.
+- **Um teste de rejeição quebra uma regra só (de novo):** o teste de sessão inexistente usava `Z9`, que também é inválido, e só passava pela ordem das checagens no service.
+- **Verificar o status protege o teste:** com o `]` faltando no JSON, o teste de sessão inexistente recebeu 400 em vez de 404. O `hasStatus` acusou o erro na própria linha.
+
+### Problemas e soluções
+- **`.formatted(sessionId)` em vez de `.formatted(sessionId.value())`:** o JSON saiu com `"SessionId[value=...]"` (o `toString` do record) e a resposta foi `Failed to read request`. Num JSON montado à mão, passar sempre o valor do record de ID.
+- **Arquivos `AM` no `git status`:** foram adicionados ao stage ainda como esqueletos (`A`) e alterados depois (`M`). O stage guarda a versão do momento do `git add`; é preciso adicionar de novo antes do commit.
+- **Commit com "Amend" marcado no IntelliJ:** o código entrou no commit do histórico, substituindo-o. Como ainda não tinha ido para o GitHub, foi separado com `git reset --soft HEAD~1`, `git restore --staged booking-service`, `git commit -C 6bce562` (recria o commit do histórico com a mensagem original) e um commit novo para o código.
+
+### Decisões
+- **Teste de concorrência como Parte 5 da 7.2**, antes de marcar o checkbox do `POST /bookings`: o `rejectsSeatAlreadyHeld` grava as reservas em sequência e não prova o que acontece com duas transações simultâneas no mesmo assento, o cenário que o índice único parcial existe para resolver. Resultado esperado: exatamente um 201 e um 409, nenhum 500.
+
+### Pendências
+- 7.2, Parte 5 (teste de concorrência).
+- Ao consumir um tópico novo (7.6), criar também o `<tópico>.dlq`.
+- Exercício `returnsEmptyForUnknownSession` no `SessionPersistenceAdapterIntegrationTest`.
+- Seção 10: limpeza das linhas publicadas do outbox.
+- Aviso do Mockito sobre carregamento dinâmico de agente: configurar `-javaagent` no surefire.
+- Testes de integração de filmes e salas, se valer a pena.
+- Pendências antigas: asserts extras em `failsWhenRoomNotFound`; renomear `acceptTitleAtMaxLength`; teste de "não encontrado" em `SessionQueryService.get`; UUID v7; nome do `transaction-service`.
