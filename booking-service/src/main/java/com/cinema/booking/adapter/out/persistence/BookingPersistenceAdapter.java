@@ -14,7 +14,7 @@ import java.util.Optional;
 
 @Repository
 public class BookingPersistenceAdapter implements BookingRepository {
-    // SQLState de exclusion_violation; disparado pela constraint sessions_no_overlap (V3)
+    // SQLState de unique_violation; disparado pelo índice booking_seats_active_uq (V3)
     private static final String UNIQUE_VIOLATION = "23505";
 
     private final BookingJpaRepository jpaRepository;
