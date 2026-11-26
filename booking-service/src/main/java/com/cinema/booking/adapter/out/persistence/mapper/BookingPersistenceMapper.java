@@ -17,10 +17,14 @@ public class BookingPersistenceMapper {
 
     public BookingJpaEntity toEntity(Booking booking) {
         boolean active = booking.getStatus().occupiesSeats();
+        // Ordem fixa de inserção: todas as transações travam os assentos no índice na mesma ordem,
+        // o que evita deadlock entre reservas simultâneas com assentos em comum.
         List<BookingSeatJpaEmbeddable> seats = booking.getSeats().stream()
+                .map(SeatCode::value)
+                .sorted()
                 .map(seatCode -> new BookingSeatJpaEmbeddable(
                         booking.getSessionId().value(),
-                        seatCode.value(),
+                        seatCode,
                         active
                 )).toList();
 
