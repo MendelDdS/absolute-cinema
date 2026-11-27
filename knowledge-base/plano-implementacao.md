@@ -252,6 +252,14 @@ Cada fatia usa a anterior:
 - **Resposta: lista `[{code, status}]` na ordem da sala (`seat_order`)**, em `GET /sessions/{id}/seats` num `SessionController` novo.
 - **Ordem das partes:** aplicação → persistência → web (sem domínio novo).
 
+### Decisões da 7.4 (✅ decidido)
+- **Job que grava `EXPIRED`, e não "expirar na leitura":** o índice parcial `booking_seats_active_uq ... WHERE active` só aceita condição imutável (`now()` não pode entrar). Enquanto `active` for `true`, o assento segue bloqueado; alguém precisa gravar a mudança.
+- **O agendador é um adapter de entrada** (`adapter/in/scheduling`), que chama o `ExpireHoldsUseCase`, como o controller e o listener. A `application` não conhece agendamento (ArchUnit).
+- **Transição no domínio: `Booking.expire(Clock)`**, só a partir de `HELD` e a partir do `expiresAt` (no instante exato já vence, a mesma borda da busca `expires_at <= now`). `status` deixa de ser `final`. Alternativa descartada: `UPDATE ... SET status = 'EXPIRED'` direto no banco (regra fora do domínio, espalhada pelo SQL a cada nova transição).
+- **Seleção em lotes de 100, ordenados por `expires_at`, com `FOR UPDATE SKIP LOCKED`** (como o `OutboxRelay` do catalog): instâncias diferentes não expiram a mesma reserva, o job não espera reservas em uso, e a transação tem tamanho limitado; o resto fica para a execução seguinte.
+- **Transições da 7.5 e da 7.6 carregam a reserva com `SELECT ... FOR UPDATE`**, para evitar *lost update* com o job (os dois leem `HELD`, um grava por cima do outro). Se o job travou primeiro, a outra transição espera e lê `EXPIRED`; se ela travou primeiro, o `SKIP LOCKED` faz o job pular a reserva. Alternativa descartada: trava otimista com `version` (exigiria carregar a versão pelo domínio e pelo mapper).
+- **Ordem das partes:** domínio → persistência → caso de uso → agendador.
+
 ### Domínio
 - `Booking` (agregado): `HELD` → `PAYMENT_PENDING` → `CONFIRMED`; `HELD` → `EXPIRED`; `PAYMENT_PENDING` → `CANCELLED`; `HELD` → `CANCELLED`
 - `SeatHold` / reserva de assento com prazo de expiração
