@@ -261,6 +261,15 @@ Cada fatia usa a anterior:
 - **Ordem das partes:** domínio → persistência → caso de uso → agendador.
 - **Agendador:** `fixedDelay` de 30 s (`booking.expiration.interval`), sem sobreposição de execuções; um lote por execução. Desligável com `booking.expiration.enabled=false` (`@ConditionalOnProperty`), que os testes de integração usam para não ter um job concorrendo com eles.
 
+### Decisões da 7.5 (✅ decidido)
+- **Cancelar só a partir de `HELD`:** com `PAYMENT_PENDING`, o pagamento já está a caminho do transactions; cancelar ali poderia cobrar o cliente sem lhe dar o assento. O `PAYMENT_PENDING` → `CANCELLED` do domínio é a recusa do pagamento (7.6), outra transição, com regra própria. `CONFIRMED` e `EXPIRED` não cancelam.
+- **Sem checagem de prazo no `cancel()`:** um hold vencido que o job ainda não expirou pode ser cancelado; o efeito é o mesmo (assento liberado). Recusar daria erro a quem pediu exatamente o que ia acontecer.
+- **Cancelar o que já está `CANCELLED` não faz nada (idempotente):** o `DELETE` é idempotente no HTTP (RFC 9110). Se a resposta do primeiro `DELETE` se perder e o cliente repetir, ele recebe 204 de novo, e não um erro sobre algo que deu certo.
+- **Transição inválida = `InvalidBookingStateException extends DomainException` → 409:** o pedido é válido, mas conflita com o estado atual do recurso. O 400 do `DomainException` fica para dados inválidos. O `expire` passa a lançar a mesma exceção nos seus dois erros (status diferente de `HELD` e prazo ainda não vencido): os dois são conflito com o estado da reserva.
+- **`DELETE /bookings/{id}` → 204, sem apagar a linha:** a reserva fica com `CANCELLED` (o `GET` continua mostrando). Alternativa descartada: `POST /bookings/{id}/cancel` (o plano já previa o `DELETE`, e para o cliente o hold deixa de existir).
+- **Carga com trava: `findByIdForUpdate` em SQL nativo (`SELECT ... FOR UPDATE`) com `Propagation.MANDATORY`**, como o `findExpiredHolds`: o SQL fica explícito, e a trava sem transação seria solta na hora (autocommit). Alternativa descartada: `@Lock(PESSIMISTIC_WRITE)` no `findById` com `@EntityGraph`, que junta `booking_seats` com `LEFT JOIN` (o Postgres não aceita `FOR UPDATE` no lado opcional de um outer join).
+- **Ordem das partes:** domínio → persistência → caso de uso → web.
+
 ### Domínio
 - `Booking` (agregado): `HELD` → `PAYMENT_PENDING` → `CONFIRMED`; `HELD` → `EXPIRED`; `PAYMENT_PENDING` → `CANCELLED`; `HELD` → `CANCELLED`
 - `SeatHold` / reserva de assento com prazo de expiração

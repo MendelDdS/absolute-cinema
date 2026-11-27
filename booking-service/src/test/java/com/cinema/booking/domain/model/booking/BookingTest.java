@@ -1,12 +1,16 @@
 package com.cinema.booking.domain.model.booking;
 
 import com.cinema.booking.domain.exception.DomainException;
+import com.cinema.booking.domain.exception.InvalidBookingStateException;
 import com.cinema.booking.domain.model.session.SeatCode;
 import com.cinema.booking.domain.model.session.Session;
 import com.cinema.booking.domain.model.session.SessionId;
 import com.cinema.booking.domain.model.shared.Money;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -96,7 +100,43 @@ class BookingTest {
                 BookingStatus.CONFIRMED, Instant.parse("2030-01-10T21:10:00Z"));
 
         assertThatThrownBy(() -> booking.expire(Clock.fixed(Instant.parse("2030-01-10T21:10:00Z"), ZoneOffset.UTC)))
-                .isInstanceOf(DomainException.class)
+                .isInstanceOf(InvalidBookingStateException.class)
                 .hasMessageContaining("CONFIRMED");
+    }
+
+    @Test
+    @DisplayName("deve cancelar reserva em HELD")
+    void cancelsHeldBooking() {
+        Booking booking = Booking.hold(session, List.of(new SeatCode("A1")), HOLD, ONE_HOUR_BEFORE);
+
+        booking.cancel();
+
+        assertThat(booking.getStatus()).isEqualTo(BookingStatus.CANCELLED);
+    }
+
+    @Test
+    @DisplayName("deve ignorar o cancelamento da reserva já cancelada")
+    void cancellingCancelledBookingDoesNothing() {
+        Booking booking = restored(BookingStatus.CANCELLED);
+
+        booking.cancel();
+
+        assertThat(booking.getStatus()).isEqualTo(BookingStatus.CANCELLED);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = BookingStatus.class, names = {"PAYMENT_PENDING", "CONFIRMED", "EXPIRED"})
+    @DisplayName("deve rejeitar o cancelamento de reserva fora de HELD")
+    void rejectsCancellingBookingNotHeld(BookingStatus status) {
+        Booking booking = restored(status);
+
+        assertThatThrownBy(booking::cancel)
+                .isInstanceOf(InvalidBookingStateException.class)
+                .hasMessageContaining(status.name());
+    }
+
+    private Booking restored(BookingStatus status) {
+        return Booking.restore(BookingId.generate(), session.getId(), List.of(new SeatCode("A1")),
+                status, Instant.parse("2030-01-10T21:10:00Z"));
     }
 }

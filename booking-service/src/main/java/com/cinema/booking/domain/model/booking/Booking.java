@@ -1,6 +1,7 @@
 package com.cinema.booking.domain.model.booking;
 
 import com.cinema.booking.domain.exception.DomainException;
+import com.cinema.booking.domain.exception.InvalidBookingStateException;
 import com.cinema.booking.domain.model.session.SeatCode;
 import com.cinema.booking.domain.model.session.Session;
 import com.cinema.booking.domain.model.session.SessionId;
@@ -55,12 +56,26 @@ public class Booking {
 
     public void expire(Clock clock) {
         if (status != BookingStatus.HELD) {
-            throw new DomainException("Só reservas em HELD podem expirar (status atual: " + status + ")");
+            throw new InvalidBookingStateException("Só reservas em HELD podem expirar (status atual: " + status + ")");
         }
         if (clock.instant().isBefore(expiresAt)) {
-            throw new DomainException("A reserva ainda não venceu");
+            throw new InvalidBookingStateException("A reserva ainda não venceu");
         }
         status = BookingStatus.EXPIRED;
+    }
+
+    public void cancel() {
+        if (status == BookingStatus.CANCELLED) {
+            return;
+        }
+
+        if (status != BookingStatus.HELD) {
+            throw new InvalidBookingStateException(
+                    "Só reservas em HELD podem ser canceladas (status atual: " + status + ")"
+            );
+        }
+
+        status = BookingStatus.CANCELLED;
     }
 
     public static Booking restore(BookingId id, SessionId sessionId, List<SeatCode> seats,
