@@ -28,3 +28,6 @@ server:
 
 booking:
   hold-duration: PT10M
+  expiration:
+    interval: PT30S
+    enabled: true
