@@ -16,23 +16,29 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.transaction.IllegalTransactionStateException;
+import org.springframework.transaction.support.TransactionTemplate;
 
+import java.time.Clock;
 import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
 
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.*;
 
 class BookingPersistenceAdapterIntegrationTest extends IntegrationTest {
 
     private static final Instant EXPIRES_AT = Instant.parse("2030-01-10T21:10:00Z");
+    private static final Instant NOW = Instant.parse("2030-01-10T11:00:00Z");
 
     @Autowired
     private BookingRepository bookings;
     @Autowired
     private SessionRepository sessions;
+    @Autowired
+    private TransactionTemplate tx;
 
     private final SessionId sessionId = new SessionId(UUID.randomUUID());
 
@@ -91,8 +97,57 @@ class BookingPersistenceAdapterIntegrationTest extends IntegrationTest {
                 .isInstanceOf(DataIntegrityViolationException.class);
     }
 
+    @Test
+    @DisplayName("deve buscar só os holds vencidos, do mais antigo para o mais novo, até o limite")
+    void findsExpiredHoldsOldestFirstUpToLimit() {
+        Booking newer = booking(BookingStatus.HELD, NOW, "A2");
+        Booking older = booking(BookingStatus.HELD, NOW.minusSeconds(3600), "A1");
+        bookings.save(newer);
+        bookings.save(older);
+        bookings.save(booking(BookingStatus.HELD, NOW.plusSeconds(1), "B1"));
+        bookings.save(booking(BookingStatus.EXPIRED, NOW.minusSeconds(7200), "A1"));
+
+        List<Booking> all = tx.execute(status -> bookings.findExpiredHolds(NOW, 10));
+        List<Booking> firstOnly = tx.execute(status -> bookings.findExpiredHolds(NOW, 1));
+
+        assertThat(all)
+                .extracting(Booking::getId)
+                .containsExactly(older.getId(), newer.getId());
+        assertThat(firstOnly)
+                .extracting(Booking::getId)
+                .containsExactly(older.getId());
+    }
+
+    @Test
+    @DisplayName("deve gravar a expiração de uma reserva existente e liberar os assentos")
+    void savesExpirationAndReleasesSeats() {
+        Booking held = booking(BookingStatus.HELD, NOW.minusSeconds(60), "A1", "A2");
+        bookings.save(held);
+
+        tx.executeWithoutResult(status -> {
+            Booking found = bookings.findExpiredHolds(NOW, 10).getFirst();
+            found.expire(Clock.fixed(NOW, ZoneOffset.UTC));
+            bookings.save(found);
+        });
+
+        assertThat(bookings.findById(held.getId()).orElseThrow().getStatus()).isEqualTo(BookingStatus.EXPIRED);
+        assertThatCode(() -> bookings.save(booking(BookingStatus.HELD, "A1", "A2")))
+                .doesNotThrowAnyException();
+    }
+
+    @Test
+    @DisplayName("deve exigir uma transação ao buscar holds vencidos")
+    void requiresTransactionToFindExpiredHolds() {
+        assertThatThrownBy(() -> bookings.findExpiredHolds(NOW, 10))
+                .isInstanceOf(IllegalTransactionStateException.class);
+    }
+
     private Booking booking(BookingStatus status, String... seats) {
+        return booking(status, EXPIRES_AT, seats);
+    }
+
+    private Booking booking(BookingStatus status, Instant expiresAt, String... seats) {
         return Booking.restore(BookingId.generate(), sessionId,
-                Arrays.stream(seats).map(SeatCode::new).toList(), status, EXPIRES_AT);
+                Arrays.stream(seats).map(SeatCode::new).toList(), status, expiresAt);
     }
 }

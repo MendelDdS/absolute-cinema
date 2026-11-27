@@ -8,8 +8,12 @@ import com.cinema.booking.domain.model.booking.Booking;
 import com.cinema.booking.domain.model.booking.BookingId;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.sql.SQLException;
+import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 
 @Repository
@@ -41,5 +45,13 @@ public class BookingPersistenceAdapter implements BookingRepository {
     @Override
     public Optional<Booking> findById(BookingId id) {
         return jpaRepository.findById(id.value()).map(mapper::toDomain);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public List<Booking> findExpiredHolds(Instant now, int limit) {
+        return jpaRepository.findExpiredHolds(now, limit).stream()
+                .map(mapper::toDomain)
+                .toList();
     }
 }
