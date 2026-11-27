@@ -492,12 +492,16 @@ Cada dia tem as seções: **Feito**, **Decisões**, **Conceitos estudados**, **P
 - **7.3 concluída.** 81 testes passando no booking (`./mvnw clean test`).
 - 7.4 planejada: decisões registradas no plano (seção 7).
 - 7.4, Parte 1 (domínio): `Booking.expire(Clock)` (só `HELD`, a partir do `expiresAt`), `status` sem `final`. `BookingTest` com 3 testes novos (expira no instante exato do prazo, recusa um segundo antes, recusa `CONFIRMED`), vistos falhando com `UnsupportedOperationException`. 84 testes passando no booking.
+- 7.4, Parte 2 (persistência): `BookingRepository.findExpiredHolds(now, limit)`; consulta nativa com `FOR UPDATE SKIP LOCKED` no `BookingJpaRepository`; adapter com `@Transactional(propagation = MANDATORY)`; fake com o filtro equivalente. Testes: só holds vencidos, mais antigo primeiro, borda em `now`, limite respeitado; salvar a expiração libera os assentos (nova reserva dos mesmos assentos aceita); busca fora de transação → `IllegalTransactionStateException`. 87 testes passando no booking.
 
 ### Conceitos estudados
 - **`@PathVariable` sem nome usa o nome do parâmetro Java:** `@GetMapping("/{id}/seats")` com `@PathVariable UUID sessionId` lança `MissingPathVariableException`, que vira **500** (o defeito é do código, não da requisição). Os nomes precisam bater, ou o nome vai explícito em `@PathVariable("id")`.
 - **O nome do componente do record é o contrato do JSON:** testes que criam o record pelo construtor (posicional) não enxergam o nome; só um teste que compara o JSON pega a diferença.
 - **`isStrictlyEqualTo` × `isLenientlyEqualTo`:** o modo leniente ignora a ordem dos arrays e aceita campos extras; o estrito confere a ordem da sala e o contrato exato.
 - **Verificar o `detail` do 404:** sem o controller, a resposta já era 404 ("No static resource"); só o `detail` prova que o 404 veio do service.
+- **Transação de banco:** grupo de comandos SQL entre `BEGIN` e `COMMIT`/`ROLLBACK`, tudo ou nada; as travas do `FOR UPDATE` duram até o fim dela. Sem `BEGIN`, o Postgres está em autocommit (cada comando é uma transação). O `@Transactional` abre a transação numa conexão e a associa à thread; os repositórios chamados dentro do método usam a mesma conexão.
+- **Propagação:** `REQUIRED` (padrão) participa da transação existente ou abre uma; `MANDATORY` participa ou lança `IllegalTransactionStateException`. No `findExpiredHolds`, uma transação própria terminaria no fim do método e soltaria as travas antes do `expire`/`save` (lost update silencioso); o `MANDATORY` transforma isso em erro imediato.
+- **Inferência de tipo genérico dentro de método sobrecarregado:** `assertThat(tx.execute(status -> ...))` é ambíguo, porque o `T` do `execute` depende de qual `assertThat` for escolhido. Guardar o resultado numa variável com tipo explícito resolve.
 - **Índice parcial só aceita condição imutável:** `WHERE active` pode, `WHERE expires_at > now()` não. Por isso a expiração precisa ser gravada por um job, e não calculada na leitura.
 - **Lost update:** duas transações leem o mesmo estado e cada uma grava por cima da outra; a escrita da primeira se perde. Evitado travando a linha (`FOR UPDATE`) em toda transição.
 - **Borda do prazo igual no domínio e na consulta:** se o domínio usasse `isAfter` e a busca `<=`, a reserva no instante exato seria entregue e recusada, derrubando o lote inteiro a cada execução.
@@ -512,7 +516,7 @@ Cada dia tem as seções: **Feito**, **Decisões**, **Conceitos estudados**, **P
 - **Partes 1 e 2 num commit só:** a Parte 1 sozinha deixaria o contexto do Spring sem implementação da porta e a suíte vermelha.
 
 ### Pendências
-- 7.4, Parte 2 (persistência: busca dos holds vencidos e atualização de reserva existente).
+- 7.4, Parte 3 (caso de uso: `ExpireHoldsUseCase` + `ExpireHoldsService`) e Parte 4 (agendador).
 - Opcional: teste de conflito parcial (`[A1, A2, B2, Z2]` × `[Z2]`) na classe de concorrência.
 - Ao consumir um tópico novo (7.6), criar também o `<tópico>.dlq`.
 - Exercício `returnsEmptyForUnknownSession` no `SessionPersistenceAdapterIntegrationTest`.
