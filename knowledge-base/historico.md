@@ -495,7 +495,7 @@ Cada dia tem as seções: **Feito**, **Decisões**, **Conceitos estudados**, **P
 - 7.4, Parte 2 (persistência): `BookingRepository.findExpiredHolds(now, limit)`; consulta nativa com `FOR UPDATE SKIP LOCKED` no `BookingJpaRepository`; adapter com `@Transactional(propagation = MANDATORY)`; fake com o filtro equivalente. Testes: só holds vencidos, mais antigo primeiro, borda em `now`, limite respeitado; salvar a expiração libera os assentos (nova reserva dos mesmos assentos aceita); busca fora de transação → `IllegalTransactionStateException`. 87 testes passando no booking.
 - 7.4, Parte 3 (caso de uso): `ExpireHoldsUseCase` (devolve quantos expirou) + `ExpireHoldsService` (`@Transactional`, lote de 100); o fake de reservas passa a guardar e devolver cópias; `ExpireHoldsServiceTest` visto falhando com `UnsupportedOperationException`. 88 testes.
 - 7.4, Parte 4 (agendador): `SchedulingConfig` (`@EnableScheduling`), `ExpireHoldsScheduler` em `adapter/in/scheduling` (`fixedDelayString`, log só quando expira algo, `@ConditionalOnProperty`), `booking.expiration` no YAML, agendador desligado no `IntegrationTest`. `ExpireHoldsServiceIntegrationTest`: hold vencido expira e o assento aparece `AVAILABLE` no mapa; sem o `@Transactional` do service, falha com `IllegalTransactionStateException` (experimento feito).
-- **7.4 concluída.** 89 testes passando no booking (`./mvnw clean test`). Conferência no app real ainda não feita.
+- **7.4 concluída.** 89 testes passando no booking (`./mvnw clean test`). Conferido no app real com `--booking.hold-duration=PT1M`: o log mostrou `1 holds expirados`, e no banco a reserva ficou `EXPIRED` com o assento `active = false`.
 
 ### Conceitos estudados
 - **`@PathVariable` sem nome usa o nome do parâmetro Java:** `@GetMapping("/{id}/seats")` com `@PathVariable UUID sessionId` lança `MissingPathVariableException`, que vira **500** (o defeito é do código, não da requisição). Os nomes precisam bater, ou o nome vai explícito em `@PathVariable("id")`.
@@ -525,7 +525,6 @@ Cada dia tem as seções: **Feito**, **Decisões**, **Conceitos estudados**, **P
 - **Partes 1 e 2 num commit só:** a Parte 1 sozinha deixaria o contexto do Spring sem implementação da porta e a suíte vermelha.
 
 ### Pendências
-- Conferência da 7.4 no app real (`--booking.hold-duration=PT1M`).
 - 7.5: `DELETE /bookings/{id}` (cancelamento), com `SELECT ... FOR UPDATE` na reserva (decisão da 7.4).
 - Opcional: índice parcial `bookings (expires_at) WHERE status = 'HELD'` para a busca do job, se o volume crescer.
 - Opcional: teste de conflito parcial (`[A1, A2, B2, Z2]` × `[Z2]`) na classe de concorrência.
