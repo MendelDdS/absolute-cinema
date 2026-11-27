@@ -480,3 +480,31 @@ Cada dia tem as seções: **Feito**, **Decisões**, **Conceitos estudados**, **P
 - Aviso do Mockito sobre carregamento dinâmico de agente: configurar `-javaagent` no surefire.
 - Testes de integração de filmes e salas, se valer a pena.
 - Pendências antigas: asserts extras em `failsWhenRoomNotFound`; renomear `acceptTitleAtMaxLength`; teste de "não encontrado" em `SessionQueryService.get`; UUID v7; nome do `transaction-service`.
+
+## 2026-11-27
+
+### Feito
+- 7.3, Parte 1 (aplicação): `SeatStatus` (`AVAILABLE`, `OCCUPIED`) e `SeatView` em `application/query`; porta de leitura `SeatMapQueryRepository` (novo pacote `port/out/query`, como no catalog); `SeatMapQueryUseCase` + `SeatMapQueryService` (lista vazia → `SessionNotFoundException`); fake `InMemorySeatMapQueryRepository`; `SeatMapQueryServiceTest` (ordem do repositório preservada, sessão inexistente), visto falhando com `UnsupportedOperationException`.
+- 7.3, Parte 2 (persistência): `SeatMapQueryPersistenceAdapter` com `JdbcTemplate` (`LEFT JOIN` de `session_seats` com as linhas ativas de `booking_seats`, `ORDER BY seat_order`); `SeatMapQueryPersistenceAdapterIntegrationTest`: todos livres na ordem da sala, reserva ativa ocupa, reservas inativas ignoradas sem repetir o assento, sessão inexistente → lista vazia. Os 3 primeiros vistos falhando contra o placeholder.
+- 79 testes passando no booking (`./mvnw clean test`).
+
+### Conceitos estudados
+- **"No static resource" é 404 de rota, não do código:** sem `@GetMapping` que combine, o Spring MVC repassa a requisição ao handler de arquivos estáticos, que lança `NoResourceFoundException`. Um 404 do código traz a mensagem da `NotFoundException` (`Sessão não encontrada: ...`).
+- **Filtro no `ON` × no `WHERE` de um `LEFT JOIN`:** o `ON` decide qual linha da direita combina; o `WHERE` filtra o resultado depois. Com `bs.active` no `WHERE`, os assentos livres (colunas `NULL`) sumiriam; sem o filtro, reservas expiradas marcariam o assento como ocupado e o repetiriam.
+- **O índice único parcial serve à leitura também:** ele garante no máximo uma linha ativa por assento (sem duplicação no mapa) e é exatamente o índice de que a junção precisa.
+- **`JdbcTemplate.query(sql, rowMapper, args...)`:** o lambda `(rs, rowNum) -> ...` roda uma vez por linha; o `?` recebe os argumentos na ordem.
+- **Teste que já passa no placeholder:** `returnsEmptyForUnknownSession` não serve para ver falhar agora; protege o contrato do qual o service depende quando a consulta real entrar.
+
+### Decisões
+- As da 7.3 estão no plano (seção 7): dois status, "ocupado" derivado de `active`, repositório de leitura com `JdbcTemplate`, lista vazia = 404, resposta em lista na ordem da sala.
+- **Partes 1 e 2 num commit só:** a Parte 1 sozinha deixaria o contexto do Spring sem implementação da porta e a suíte vermelha.
+
+### Pendências
+- 7.3, Parte 3 (web: `SessionController` com `GET /sessions/{id}/seats` e teste de integração).
+- Opcional: teste de conflito parcial (`[A1, A2, B2, Z2]` × `[Z2]`) na classe de concorrência.
+- Ao consumir um tópico novo (7.6), criar também o `<tópico>.dlq`.
+- Exercício `returnsEmptyForUnknownSession` no `SessionPersistenceAdapterIntegrationTest`.
+- Seção 10: limpeza das linhas publicadas do outbox.
+- Aviso do Mockito sobre carregamento dinâmico de agente: configurar `-javaagent` no surefire.
+- Testes de integração de filmes e salas, se valer a pena.
+- Pendências antigas: asserts extras em `failsWhenRoomNotFound`; renomear `acceptTitleAtMaxLength`; teste de "não encontrado" em `SessionQueryService.get`; UUID v7; nome do `transaction-service`.

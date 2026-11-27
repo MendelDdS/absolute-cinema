@@ -244,6 +244,14 @@ Cada fatia usa a anterior:
 - **Assentos inseridos em ordem fixa** (o `BookingPersistenceMapper` ordena por código): reservas simultâneas com assentos em comum em ordens opostas formavam deadlock no índice (`40P01` → 500, após 1 s de espera). Com a mesma ordem em todas as transações, o perdedor espera o vencedor e recebe `23505` → 409. Alternativas descartadas: retry no deadlock (mantém a espera) e traduzir `40P01` para 409 (mascara outros deadlocks).
 - **Ordem das partes igual à 7.1:** domínio → persistência → caso de uso → web.
 
+### Decisões da 7.3 (✅ decidido)
+- **Dois status no mapa, `AVAILABLE` e `OCCUPIED`:** o cliente só precisa saber se pode escolher o assento. Separar `HELD` de `SOLD` exporia o estado da compra de outros clientes sem ajudar na escolha.
+- **"Ocupado" = linha em `booking_seats` com `active`:** a mesma coluna que o índice único usa para barrar a reserva, derivada de `BookingStatus.occupiesSeats()`. O mapa nunca mostra livre um assento que o `POST` rejeitaria. Até a 7.4, um hold vencido e ainda não expirado aparece ocupado (coerente com o `POST`).
+- **Repositório de leitura próprio (`SeatMapQueryRepository`, 3.4):** a `Session` não conhece as reservas, e o mapa junta `session_seats` com `booking_seats`. Implementado com `JdbcTemplate` e SQL direto (as duas tabelas são `@ElementCollection`, sem entidade própria; o `JdbcTemplate` já era usado no `ProcessedEventInbox`). Alternativas descartadas: carregar sessão e reservas e cruzar em Java; `JdbcClient` (segundo estilo de acesso a dados para uma consulta só).
+- **Lista vazia = 404:** toda sessão tem ao menos um assento (invariante do `Session`, único caminho de escrita da projeção). Alternativa descartada: consultar o `SessionRepository` antes (segunda consulta só para saber se existe).
+- **Resposta: lista `[{code, status}]` na ordem da sala (`seat_order`)**, em `GET /sessions/{id}/seats` num `SessionController` novo.
+- **Ordem das partes:** aplicação → persistência → web (sem domínio novo).
+
 ### Domínio
 - `Booking` (agregado): `HELD` → `PAYMENT_PENDING` → `CONFIRMED`; `HELD` → `EXPIRED`; `PAYMENT_PENDING` → `CANCELLED`; `HELD` → `CANCELLED`
 - `SeatHold` / reserva de assento com prazo de expiração
