@@ -219,7 +219,7 @@ Cada fatia usa a anterior:
 1. **7.0 Preparação ✅:** `application.yaml` (porta 8081, banco 5434, Kafka), configuração de execução no IntelliJ.
 2. **7.1 Projeção de sessões ✅:** consumer de `SessionScheduled` → `sessions` + `session_seats`, idempotente (inbox), retry + DLQ.
 3. **7.2 Reserva (hold):** agregado `Booking`, `POST /bookings`, garantia no banco, 409, teste de concorrência.
-4. **7.3 Mapa de assentos:** `GET /sessions/{id}/seats` com status.
+4. **7.3 Mapa de assentos ✅:** `GET /sessions/{id}/seats` com status.
 5. **7.4 Expiração de holds:** job com `Clock`.
 6. **7.5 Cancelamento:** `DELETE /bookings/{id}`.
 7. **7.6 Pagamento:** `POST /bookings/{id}/payment` → `PaymentRequested` via outbox; consumer de `PaymentApproved/Rejected` → `CONFIRMED`/`CANCELLED` + `BookingConfirmed`.
@@ -260,7 +260,7 @@ Cada fatia usa a anterior:
 ### Implementação
 - [x] Consumer de `SessionScheduled` → projeção local de sessões e assentos (idempotente)
 - [x] `POST /bookings` (hold) com garantia no banco (constraint parcial / lock) → 409 em conflito
-- [ ] `GET /sessions/{id}/seats` (mapa com status)
+- [x] `GET /sessions/{id}/seats` (mapa com status)
 - [ ] `POST /bookings/{id}/payment` → `PAYMENT_PENDING` + `PaymentRequested` via Outbox
 - [ ] Consumer de `PaymentApproved/Rejected` → `CONFIRMED`/`CANCELLED` + `BookingConfirmed` via Outbox
 - [ ] Job de expiração de holds (`Clock` injetado)

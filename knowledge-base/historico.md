@@ -487,8 +487,15 @@ Cada dia tem as seções: **Feito**, **Decisões**, **Conceitos estudados**, **P
 - 7.3, Parte 1 (aplicação): `SeatStatus` (`AVAILABLE`, `OCCUPIED`) e `SeatView` em `application/query`; porta de leitura `SeatMapQueryRepository` (novo pacote `port/out/query`, como no catalog); `SeatMapQueryUseCase` + `SeatMapQueryService` (lista vazia → `SessionNotFoundException`); fake `InMemorySeatMapQueryRepository`; `SeatMapQueryServiceTest` (ordem do repositório preservada, sessão inexistente), visto falhando com `UnsupportedOperationException`.
 - 7.3, Parte 2 (persistência): `SeatMapQueryPersistenceAdapter` com `JdbcTemplate` (`LEFT JOIN` de `session_seats` com as linhas ativas de `booking_seats`, `ORDER BY seat_order`); `SeatMapQueryPersistenceAdapterIntegrationTest`: todos livres na ordem da sala, reserva ativa ocupa, reservas inativas ignoradas sem repetir o assento, sessão inexistente → lista vazia. Os 3 primeiros vistos falhando contra o placeholder.
 - 79 testes passando no booking (`./mvnw clean test`).
+- 7.3, Parte 3 (web): `SessionController` (package-private) com `GET /sessions/{id}/seats`; `SessionControllerIntegrationTest`: reserva pelo `POST /bookings` e mapa com o assento ocupado (`isStrictlyEqualTo`), sessão inexistente → 404 com o `detail` da `SessionNotFoundException`.
+- Componente do `SeatView` renomeado de `seatStatus` para `status` (contrato do JSON decidido).
+- **7.3 concluída.** 81 testes passando no booking (`./mvnw clean test`).
 
 ### Conceitos estudados
+- **`@PathVariable` sem nome usa o nome do parâmetro Java:** `@GetMapping("/{id}/seats")` com `@PathVariable UUID sessionId` lança `MissingPathVariableException`, que vira **500** (o defeito é do código, não da requisição). Os nomes precisam bater, ou o nome vai explícito em `@PathVariable("id")`.
+- **O nome do componente do record é o contrato do JSON:** testes que criam o record pelo construtor (posicional) não enxergam o nome; só um teste que compara o JSON pega a diferença.
+- **`isStrictlyEqualTo` × `isLenientlyEqualTo`:** o modo leniente ignora a ordem dos arrays e aceita campos extras; o estrito confere a ordem da sala e o contrato exato.
+- **Verificar o `detail` do 404:** sem o controller, a resposta já era 404 ("No static resource"); só o `detail` prova que o 404 veio do service.
 - **"No static resource" é 404 de rota, não do código:** sem `@GetMapping` que combine, o Spring MVC repassa a requisição ao handler de arquivos estáticos, que lança `NoResourceFoundException`. Um 404 do código traz a mensagem da `NotFoundException` (`Sessão não encontrada: ...`).
 - **Filtro no `ON` × no `WHERE` de um `LEFT JOIN`:** o `ON` decide qual linha da direita combina; o `WHERE` filtra o resultado depois. Com `bs.active` no `WHERE`, os assentos livres (colunas `NULL`) sumiriam; sem o filtro, reservas expiradas marcariam o assento como ocupado e o repetiriam.
 - **O índice único parcial serve à leitura também:** ele garante no máximo uma linha ativa por assento (sem duplicação no mapa) e é exatamente o índice de que a junção precisa.
@@ -500,7 +507,7 @@ Cada dia tem as seções: **Feito**, **Decisões**, **Conceitos estudados**, **P
 - **Partes 1 e 2 num commit só:** a Parte 1 sozinha deixaria o contexto do Spring sem implementação da porta e a suíte vermelha.
 
 ### Pendências
-- 7.3, Parte 3 (web: `SessionController` com `GET /sessions/{id}/seats` e teste de integração).
+- 7.4: job de expiração de holds (`Clock` injetado).
 - Opcional: teste de conflito parcial (`[A1, A2, B2, Z2]` × `[Z2]`) na classe de concorrência.
 - Ao consumir um tópico novo (7.6), criar também o `<tópico>.dlq`.
 - Exercício `returnsEmptyForUnknownSession` no `SessionPersistenceAdapterIntegrationTest`.
