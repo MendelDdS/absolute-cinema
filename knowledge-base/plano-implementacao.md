@@ -220,7 +220,7 @@ Cada fatia usa a anterior:
 2. **7.1 Projeção de sessões ✅:** consumer de `SessionScheduled` → `sessions` + `session_seats`, idempotente (inbox), retry + DLQ.
 3. **7.2 Reserva (hold):** agregado `Booking`, `POST /bookings`, garantia no banco, 409, teste de concorrência.
 4. **7.3 Mapa de assentos ✅:** `GET /sessions/{id}/seats` com status.
-5. **7.4 Expiração de holds:** job com `Clock`.
+5. **7.4 Expiração de holds ✅:** job com `Clock`.
 6. **7.5 Cancelamento:** `DELETE /bookings/{id}`.
 7. **7.6 Pagamento:** `POST /bookings/{id}/payment` → `PaymentRequested` via outbox; consumer de `PaymentApproved/Rejected` → `CONFIRMED`/`CANCELLED` + `BookingConfirmed`.
 
@@ -259,6 +259,7 @@ Cada fatia usa a anterior:
 - **Seleção em lotes de 100, ordenados por `expires_at`, com `FOR UPDATE SKIP LOCKED`** (como o `OutboxRelay` do catalog): instâncias diferentes não expiram a mesma reserva, o job não espera reservas em uso, e a transação tem tamanho limitado; o resto fica para a execução seguinte.
 - **Transições da 7.5 e da 7.6 carregam a reserva com `SELECT ... FOR UPDATE`**, para evitar *lost update* com o job (os dois leem `HELD`, um grava por cima do outro). Se o job travou primeiro, a outra transição espera e lê `EXPIRED`; se ela travou primeiro, o `SKIP LOCKED` faz o job pular a reserva. Alternativa descartada: trava otimista com `version` (exigiria carregar a versão pelo domínio e pelo mapper).
 - **Ordem das partes:** domínio → persistência → caso de uso → agendador.
+- **Agendador:** `fixedDelay` de 30 s (`booking.expiration.interval`), sem sobreposição de execuções; um lote por execução. Desligável com `booking.expiration.enabled=false` (`@ConditionalOnProperty`), que os testes de integração usam para não ter um job concorrendo com eles.
 
 ### Domínio
 - `Booking` (agregado): `HELD` → `PAYMENT_PENDING` → `CONFIRMED`; `HELD` → `EXPIRED`; `PAYMENT_PENDING` → `CANCELLED`; `HELD` → `CANCELLED`
@@ -271,7 +272,7 @@ Cada fatia usa a anterior:
 - [x] `GET /sessions/{id}/seats` (mapa com status)
 - [ ] `POST /bookings/{id}/payment` → `PAYMENT_PENDING` + `PaymentRequested` via Outbox
 - [ ] Consumer de `PaymentApproved/Rejected` → `CONFIRMED`/`CANCELLED` + `BookingConfirmed` via Outbox
-- [ ] Job de expiração de holds (`Clock` injetado)
+- [x] Job de expiração de holds (`Clock` injetado)
 - [ ] `DELETE /bookings/{id}` (cancelamento)
 - [x] Tabela de eventos processados (idempotência), retry + DLQ
 - [x] Testes de concorrência (dois clientes, mesmo assento)

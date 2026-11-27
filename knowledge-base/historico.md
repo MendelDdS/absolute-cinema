@@ -493,6 +493,9 @@ Cada dia tem as seções: **Feito**, **Decisões**, **Conceitos estudados**, **P
 - 7.4 planejada: decisões registradas no plano (seção 7).
 - 7.4, Parte 1 (domínio): `Booking.expire(Clock)` (só `HELD`, a partir do `expiresAt`), `status` sem `final`. `BookingTest` com 3 testes novos (expira no instante exato do prazo, recusa um segundo antes, recusa `CONFIRMED`), vistos falhando com `UnsupportedOperationException`. 84 testes passando no booking.
 - 7.4, Parte 2 (persistência): `BookingRepository.findExpiredHolds(now, limit)`; consulta nativa com `FOR UPDATE SKIP LOCKED` no `BookingJpaRepository`; adapter com `@Transactional(propagation = MANDATORY)`; fake com o filtro equivalente. Testes: só holds vencidos, mais antigo primeiro, borda em `now`, limite respeitado; salvar a expiração libera os assentos (nova reserva dos mesmos assentos aceita); busca fora de transação → `IllegalTransactionStateException`. 87 testes passando no booking.
+- 7.4, Parte 3 (caso de uso): `ExpireHoldsUseCase` (devolve quantos expirou) + `ExpireHoldsService` (`@Transactional`, lote de 100); o fake de reservas passa a guardar e devolver cópias; `ExpireHoldsServiceTest` visto falhando com `UnsupportedOperationException`. 88 testes.
+- 7.4, Parte 4 (agendador): `SchedulingConfig` (`@EnableScheduling`), `ExpireHoldsScheduler` em `adapter/in/scheduling` (`fixedDelayString`, log só quando expira algo, `@ConditionalOnProperty`), `booking.expiration` no YAML, agendador desligado no `IntegrationTest`. `ExpireHoldsServiceIntegrationTest`: hold vencido expira e o assento aparece `AVAILABLE` no mapa; sem o `@Transactional` do service, falha com `IllegalTransactionStateException` (experimento feito).
+- **7.4 concluída.** 89 testes passando no booking (`./mvnw clean test`). Conferência no app real ainda não feita.
 
 ### Conceitos estudados
 - **`@PathVariable` sem nome usa o nome do parâmetro Java:** `@GetMapping("/{id}/seats")` com `@PathVariable UUID sessionId` lança `MissingPathVariableException`, que vira **500** (o defeito é do código, não da requisição). Os nomes precisam bater, ou o nome vai explícito em `@PathVariable("id")`.
@@ -502,6 +505,12 @@ Cada dia tem as seções: **Feito**, **Decisões**, **Conceitos estudados**, **P
 - **Transação de banco:** grupo de comandos SQL entre `BEGIN` e `COMMIT`/`ROLLBACK`, tudo ou nada; as travas do `FOR UPDATE` duram até o fim dela. Sem `BEGIN`, o Postgres está em autocommit (cada comando é uma transação). O `@Transactional` abre a transação numa conexão e a associa à thread; os repositórios chamados dentro do método usam a mesma conexão.
 - **Propagação:** `REQUIRED` (padrão) participa da transação existente ou abre uma; `MANDATORY` participa ou lança `IllegalTransactionStateException`. No `findExpiredHolds`, uma transação própria terminaria no fim do método e soltaria as travas antes do `expire`/`save` (lost update silencioso); o `MANDATORY` transforma isso em erro imediato.
 - **Inferência de tipo genérico dentro de método sobrecarregado:** `assertThat(tx.execute(status -> ...))` é ambíguo, porque o `T` do `execute` depende de qual `assertThat` for escolhido. Guardar o resultado numa variável com tipo explícito resolve.
+- **Fake que guarda a própria instância esconde um `save` esquecido:** o service altera o objeto com `expire()`, e o fake já "vê" a mudança sem `save`. Guardar e devolver cópias faz o fake se comportar como o banco.
+- **Teste de integração do caso de uso:** o teste com fake não prova que o `@Transactional` existe; com o Spring e o Postgres, a falta dele aparece no `MANDATORY` do adapter.
+- **Transação no adapter × no service:** o `OutboxRelay` do catalog tem `@Transactional` porque ele é o trabalho inteiro (não há service); aqui o agendador só dispara o caso de uso, e a transação é do service.
+- **`fixedDelay` × `fixedRate`:** o `fixedDelay` conta a partir do fim da execução anterior (sem sobreposição); o `fixedRate`, a partir do início.
+- **Teste flaky:** resultado que depende do horário, e não do código. Um job rodando em segundo plano durante a suíte pode expirar o hold que o teste ainda vai verificar; por isso o agendador fica desligado nos testes (`booking.expiration.enabled=false`). Em produção, desligá-lo é uma falha silenciosa: nenhum hold expira e não aparece erro.
+- **Rename do IntelliJ com "Search in comments and strings":** troca o nome também em textos que falam de outra coisa (o plano e o histórico citavam a porta `ExpireHoldsUseCase`).
 - **Índice parcial só aceita condição imutável:** `WHERE active` pode, `WHERE expires_at > now()` não. Por isso a expiração precisa ser gravada por um job, e não calculada na leitura.
 - **Lost update:** duas transações leem o mesmo estado e cada uma grava por cima da outra; a escrita da primeira se perde. Evitado travando a linha (`FOR UPDATE`) em toda transição.
 - **Borda do prazo igual no domínio e na consulta:** se o domínio usasse `isAfter` e a busca `<=`, a reserva no instante exato seria entregue e recusada, derrubando o lote inteiro a cada execução.
@@ -516,7 +525,9 @@ Cada dia tem as seções: **Feito**, **Decisões**, **Conceitos estudados**, **P
 - **Partes 1 e 2 num commit só:** a Parte 1 sozinha deixaria o contexto do Spring sem implementação da porta e a suíte vermelha.
 
 ### Pendências
-- 7.4, Parte 3 (caso de uso: `ExpireHoldsUseCase` + `ExpireHoldsService`) e Parte 4 (agendador).
+- Conferência da 7.4 no app real (`--booking.hold-duration=PT1M`).
+- 7.5: `DELETE /bookings/{id}` (cancelamento), com `SELECT ... FOR UPDATE` na reserva (decisão da 7.4).
+- Opcional: índice parcial `bookings (expires_at) WHERE status = 'HELD'` para a busca do job, se o volume crescer.
 - Opcional: teste de conflito parcial (`[A1, A2, B2, Z2]` × `[Z2]`) na classe de concorrência.
 - Ao consumir um tópico novo (7.6), criar também o `<tópico>.dlq`.
 - Exercício `returnsEmptyForUnknownSession` no `SessionPersistenceAdapterIntegrationTest`.
