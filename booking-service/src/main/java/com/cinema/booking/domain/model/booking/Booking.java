@@ -15,8 +15,8 @@ public class Booking {
     private final BookingId id;
     private final SessionId sessionId;
     private final Set<SeatCode> seats;
-    private final BookingStatus status;
     private final Instant expiresAt;
+    private BookingStatus status;
 
     private Booking(BookingId id, SessionId sessionId, List<SeatCode> seats, BookingStatus status, Instant expiresAt) {
         this.id = Objects.requireNonNull(id);
@@ -51,6 +51,16 @@ public class Booking {
         }
 
         return new Booking(BookingId.generate(), session.getId(), seats, BookingStatus.HELD, now.plus(holdDuration));
+    }
+
+    public void expire(Clock clock) {
+        if (status != BookingStatus.HELD) {
+            throw new DomainException("Só reservas em HELD podem expirar (status atual: " + status + ")");
+        }
+        if (clock.instant().isBefore(expiresAt)) {
+            throw new DomainException("A reserva ainda não venceu");
+        }
+        status = BookingStatus.EXPIRED;
     }
 
     public static Booking restore(BookingId id, SessionId sessionId, List<SeatCode> seats,

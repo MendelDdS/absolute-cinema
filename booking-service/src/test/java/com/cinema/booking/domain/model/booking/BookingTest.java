@@ -68,4 +68,35 @@ class BookingTest {
                 .isInstanceOf(DomainException.class)
                 .hasMessageContaining("já começou");
     }
+
+    @Test
+    @DisplayName("deve expirar a reserva no instante exato do prazo")
+    void expiresHeldBookingAtDeadline() {
+        Booking booking = Booking.hold(session, List.of(new SeatCode("A1")), HOLD, ONE_HOUR_BEFORE);
+
+        booking.expire(Clock.fixed(Instant.parse("2030-01-10T21:10:00Z"), ZoneOffset.UTC));
+
+        assertThat(booking.getStatus()).isEqualTo(BookingStatus.EXPIRED);
+    }
+
+    @Test
+    @DisplayName("deve rejeitar a expiração antes do prazo")
+    void rejectsExpiringBeforeDeadline() {
+        Booking booking = Booking.hold(session, List.of(new SeatCode("A1")), HOLD, ONE_HOUR_BEFORE);
+
+        assertThatThrownBy(() -> booking.expire(Clock.fixed(Instant.parse("2030-01-10T21:09:59Z"), ZoneOffset.UTC)))
+                .isInstanceOf(DomainException.class)
+                .hasMessageContaining("não venceu");
+    }
+
+    @Test
+    @DisplayName("deve rejeitar a expiração de reserva que não está em HELD")
+    void rejectsExpiringBookingNotHeld() {
+        Booking booking = Booking.restore(BookingId.generate(), session.getId(), List.of(new SeatCode("A1")),
+                BookingStatus.CONFIRMED, Instant.parse("2030-01-10T21:10:00Z"));
+
+        assertThatThrownBy(() -> booking.expire(Clock.fixed(Instant.parse("2030-01-10T21:10:00Z"), ZoneOffset.UTC)))
+                .isInstanceOf(DomainException.class)
+                .hasMessageContaining("CONFIRMED");
+    }
 }
