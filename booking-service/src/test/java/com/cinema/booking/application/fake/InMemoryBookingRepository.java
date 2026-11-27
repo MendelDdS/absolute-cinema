@@ -13,12 +13,12 @@ public class InMemoryBookingRepository implements BookingRepository {
 
     @Override
     public void save(Booking booking) {
-        store.put(booking.getId(), booking);
+        store.put(booking.getId(), copy(booking));
     }
 
     @Override
     public Optional<Booking> findById(BookingId id) {
-        return Optional.ofNullable(store.get(id));
+        return Optional.ofNullable(store.get(id)).map(InMemoryBookingRepository::copy);
     }
 
     @Override
@@ -33,5 +33,11 @@ public class InMemoryBookingRepository implements BookingRepository {
 
     public int count() {
         return store.size();
+    }
+
+    // Guarda e devolve cópias, como o banco. Alterar a reserva sem chamar save não muda o que está guardado.
+    private static Booking copy(Booking booking) {
+        return Booking.restore(booking.getId(), booking.getSessionId(), List.copyOf(booking.getSeats()),
+                booking.getStatus(), booking.getExpiresAt());
     }
 }
