@@ -221,7 +221,7 @@ Cada fatia usa a anterior:
 3. **7.2 Reserva (hold):** agregado `Booking`, `POST /bookings`, garantia no banco, 409, teste de concorrência.
 4. **7.3 Mapa de assentos ✅:** `GET /sessions/{id}/seats` com status.
 5. **7.4 Expiração de holds ✅:** job com `Clock`.
-6. **7.5 Cancelamento:** `DELETE /bookings/{id}`.
+6. **7.5 Cancelamento ✅:** `DELETE /bookings/{id}`.
 7. **7.6 Pagamento:** `POST /bookings/{id}/payment` → `PaymentRequested` via outbox; consumer de `PaymentApproved/Rejected` → `CONFIRMED`/`CANCELLED` + `BookingConfirmed`.
 
 ### Decisões da 7.1 (✅ decidido)
@@ -282,7 +282,7 @@ Cada fatia usa a anterior:
 - [ ] `POST /bookings/{id}/payment` → `PAYMENT_PENDING` + `PaymentRequested` via Outbox
 - [ ] Consumer de `PaymentApproved/Rejected` → `CONFIRMED`/`CANCELLED` + `BookingConfirmed` via Outbox
 - [x] Job de expiração de holds (`Clock` injetado)
-- [ ] `DELETE /bookings/{id}` (cancelamento)
+- [x] `DELETE /bookings/{id}` (cancelamento)
 - [x] Tabela de eventos processados (idempotência), retry + DLQ
 - [x] Testes de concorrência (dois clientes, mesmo assento)
 

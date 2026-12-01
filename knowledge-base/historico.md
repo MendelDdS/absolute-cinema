@@ -540,6 +540,9 @@ Cada dia tem as seções: **Feito**, **Decisões**, **Conceitos estudados**, **P
 ### Feito
 - 7.5, Parte 1 (domínio, commit de 27/11): `Booking.cancel()` (só a partir de `HELD`; em `CANCELLED` não faz nada) e `InvalidBookingStateException extends DomainException`, que o `expire` também passou a usar nos seus dois erros. Decisões da 7.5 no plano. 94 testes.
 - 7.5, Parte 2 (persistência): `findByIdForUpdate` na porta, no fake (delega ao `findById`) e no adapter (`SELECT * FROM bookings WHERE id = :id FOR UPDATE`, `MANDATORY`). Teste com duas conexões: enquanto o cancelamento segura a trava, o job (`SKIP LOCKED`) não vê a reserva; depois, vê. 98 testes.
+- 7.5, Parte 3 (caso de uso): `CancelBookingUseCase` (recebe o `BookingId`, sem command) + `CancelBookingService` (`@Transactional`, `findByIdForUpdate` → `cancel()` → `save`). 100 testes.
+- 7.5, Parte 4 (web): `DELETE /bookings/{id}` → 204; handler de `InvalidBookingStateException` → 409. Testes vistos falhando em duas etapas: 405 (sem rota para o método `DELETE`) e, com o endpoint, 400 (só o handler de `DomainException` pegava a exceção). Teste de ponta a ponta: cancelar libera o `A1` para um novo `POST`.
+- **7.5 concluída.** 104 testes passando no booking (`./mvnw clean test`).
 
 ### Problemas e soluções
 - **51 testes de integração com "ApplicationContext failure threshold exceeded":** o Docker Desktop estava parado (`failed to connect to the docker API`). Sem Docker, o Testcontainers não sobe o Postgres e o Kafka, e todo teste que carrega o contexto falha antes de rodar. Só a primeira classe mostra a causa; as outras mostram o "threshold".
@@ -549,13 +552,16 @@ Cada dia tem as seções: **Feito**, **Decisões**, **Conceitos estudados**, **P
 - **`DELETE` idempotente (RFC 9110):** repetir o pedido tem o mesmo efeito; por isso cancelar o que já está cancelado devolve sucesso, e não erro.
 - **409 × 400:** 409 quando o pedido é válido mas conflita com o estado atual do recurso; 400 quando os dados são inválidos.
 - **`FOR UPDATE` com `LEFT JOIN`:** o Postgres não trava o lado opcional de um outer join; por isso a busca com trava não usa o `@EntityGraph` e carrega os assentos numa segunda consulta.
+- **Um caso de uso por classe, e não um `BookingService`:** `find`/`save` já estão concentrados no repositório; o service existe para operações de negócio, cada uma com a sua regra. Um service único somaria as dependências de todos os casos no construtor (testes montando o que não usam) e juntaria mudanças sem relação. O controller depende só da porta que usa (*Interface Segregation*).
+- **Dirty checking × `save` explícito:** o `OutboxRelay` do catalog altera uma entidade JPA carregada na transação, e o Hibernate grava a mudança no commit sozinho. No booking, o `cancel()` altera um `Booking` do domínio, que o mapper criou e o Hibernate não acompanha; sem o `save`, nada é gravado. A porta precisa dizer "grave" porque o service não sabe o que há do outro lado (o fake não tem dirty checking).
+- **405 × "No static resource":** 405 quando o caminho tem rota, mas não para aquele método HTTP; "No static resource" quando nenhuma rota combina com o caminho.
 - **Teste de trava com duas conexões:** `CompletableFuture.supplyAsync(...)` roda o job em outra thread (outra transação, outra conexão do pool) enquanto a transação do teste segura a trava; o `.join()` espera o resultado.
 
 ### Decisões
 - As da 7.5 estão no plano (seção 7): cancelar só de `HELD`, sem checar prazo, idempotente, 409 para transição inválida, `DELETE` → 204 sem apagar a linha, busca com trava em SQL nativo.
 
 ### Pendências
-- 7.5, Parte 3 (caso de uso `CancelBookingUseCase` + `CancelBookingService`) e Parte 4 (`DELETE /bookings/{id}` + handler do 409).
+- 7.6: pagamento (`POST /bookings/{id}/payment` → `PAYMENT_PENDING` + `PaymentRequested` via outbox; consumer do resultado). Usar `findByIdForUpdate` e `MANDATORY` no publisher do outbox.
 - Opcional: índice parcial `bookings (expires_at) WHERE status = 'HELD'` para a busca do job, se o volume crescer.
 - Opcional: teste de conflito parcial (`[A1, A2, B2, Z2]` × `[Z2]`) na classe de concorrência.
 - Ao consumir um tópico novo (7.6), criar também o `<tópico>.dlq`.
