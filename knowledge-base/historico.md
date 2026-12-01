@@ -542,7 +542,7 @@ Cada dia tem as seções: **Feito**, **Decisões**, **Conceitos estudados**, **P
 - 7.5, Parte 2 (persistência): `findByIdForUpdate` na porta, no fake (delega ao `findById`) e no adapter (`SELECT * FROM bookings WHERE id = :id FOR UPDATE`, `MANDATORY`). Teste com duas conexões: enquanto o cancelamento segura a trava, o job (`SKIP LOCKED`) não vê a reserva; depois, vê. 98 testes.
 - 7.5, Parte 3 (caso de uso): `CancelBookingUseCase` (recebe o `BookingId`, sem command) + `CancelBookingService` (`@Transactional`, `findByIdForUpdate` → `cancel()` → `save`). 100 testes.
 - 7.5, Parte 4 (web): `DELETE /bookings/{id}` → 204; handler de `InvalidBookingStateException` → 409. Testes vistos falhando em duas etapas: 405 (sem rota para o método `DELETE`) e, com o endpoint, 400 (só o handler de `DomainException` pegava a exceção). Teste de ponta a ponta: cancelar libera o `A1` para um novo `POST`.
-- **7.5 concluída.** 104 testes passando no booking (`./mvnw clean test`).
+- **7.5 concluída.** 104 testes passando no booking (`./mvnw clean test`). Conferido no app real: reserva de `D6`, `D7` e `D8` cancelada pelo `DELETE`, gravada como `CANCELLED` com os três assentos em `active = false`.
 
 ### Problemas e soluções
 - **51 testes de integração com "ApplicationContext failure threshold exceeded":** o Docker Desktop estava parado (`failed to connect to the docker API`). Sem Docker, o Testcontainers não sobe o Postgres e o Kafka, e todo teste que carrega o contexto falha antes de rodar. Só a primeira classe mostra a causa; as outras mostram o "threshold".
