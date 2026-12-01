@@ -2,6 +2,7 @@ package com.cinema.booking.adapter.in.web;
 
 import com.cinema.booking.application.exception.NotFoundException;
 import com.cinema.booking.domain.exception.DomainException;
+import com.cinema.booking.domain.exception.InvalidBookingStateException;
 import com.cinema.booking.domain.exception.SeatsUnavailableException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
@@ -27,4 +28,8 @@ class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, e.getMessage());
     }
 
+    @ExceptionHandler(InvalidBookingStateException.class)
+    ProblemDetail handleInvalidBookingState(InvalidBookingStateException e) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, e.getMessage());
+    }
 }

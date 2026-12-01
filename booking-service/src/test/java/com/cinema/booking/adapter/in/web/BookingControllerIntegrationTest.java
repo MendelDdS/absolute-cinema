@@ -1,7 +1,11 @@
 package com.cinema.booking.adapter.in.web;
 
 import com.cinema.booking.IntegrationTest;
+import com.cinema.booking.application.port.out.BookingRepository;
 import com.cinema.booking.application.port.out.SessionRepository;
+import com.cinema.booking.domain.model.booking.Booking;
+import com.cinema.booking.domain.model.booking.BookingId;
+import com.cinema.booking.domain.model.booking.BookingStatus;
 import com.cinema.booking.domain.model.session.SeatCode;
 import com.cinema.booking.domain.model.session.Session;
 import com.cinema.booking.domain.model.session.SessionId;
@@ -27,6 +31,8 @@ class BookingControllerIntegrationTest extends IntegrationTest {
     private MockMvcTester mvc;
     @Autowired
     private SessionRepository sessions;
+    @Autowired
+    private BookingRepository bookings;
 
     private final SessionId sessionId = new SessionId(UUID.randomUUID());
 
@@ -103,6 +109,52 @@ class BookingControllerIntegrationTest extends IntegrationTest {
                 .isEqualTo("Reserva não encontrada: " + unknownBooking);
     }
 
+    @Test
+    @DisplayName("DELETE deve cancelar a reserva e liberar os assentos")
+    void cancelsBookingAndReleasesSeats() {
+        String location = postBooking(body(sessionId.value(), "[\"A1\"]")).getResponse().getHeader("Location");
+
+        assertThat(deleteBooking(location)).hasStatus(HttpStatus.NO_CONTENT);
+
+        assertThat(mvc.get().uri(location).exchange())
+                .hasStatus(HttpStatus.OK)
+                .bodyJson().extractingPath("$.status")
+                .isEqualTo("CANCELLED");
+        assertThat(postBooking(body(sessionId.value(), "[\"A1\"]"))).hasStatus(HttpStatus.CREATED);
+    }
+
+    @Test
+    @DisplayName("DELETE repetido deve devolver NO_CONTENT de novo")
+    void cancellingTwiceReturnsNoContent() {
+        String location = postBooking(body(sessionId.value(), "[\"A1\"]")).getResponse().getHeader("Location");
+
+        assertThat(deleteBooking(location)).hasStatus(HttpStatus.NO_CONTENT);
+        assertThat(deleteBooking(location)).hasStatus(HttpStatus.NO_CONTENT);
+    }
+
+    @Test
+    @DisplayName("DELETE deve retornar CONFLICT para reserva fora de HELD")
+    void rejectsCancellingExpiredBooking() {
+        Booking expired = Booking.restore(BookingId.generate(), sessionId, List.of(new SeatCode("A1")),
+                BookingStatus.EXPIRED, Instant.parse("2030-01-10T21:10:00Z"));
+        bookings.save(expired);
+
+        assertThat(deleteBooking("/bookings/" + expired.getId().value()))
+                .hasStatus(HttpStatus.CONFLICT)
+                .bodyJson().extractingPath("$.detail")
+                .isEqualTo("Só reservas em HELD podem ser canceladas (status atual: EXPIRED)");
+    }
+
+    @Test
+    @DisplayName("DELETE deve retornar NOT_FOUND para reserva não encontrada")
+    void returnsNotFoundWhenCancellingUnknownBooking() {
+        UUID unknownBooking = UUID.randomUUID();
+        assertThat(deleteBooking("/bookings/" + unknownBooking))
+                .hasStatus(HttpStatus.NOT_FOUND)
+                .bodyJson().extractingPath("$.detail")
+                .isEqualTo("Reserva não encontrada: " + unknownBooking);
+    }
+
     private String body(UUID sessionId, String seatCodesJson) {
         return """
                 {"sessionId": "%s", "seatCodes": %s}
@@ -119,5 +171,9 @@ class BookingControllerIntegrationTest extends IntegrationTest {
     private MvcTestResult getBooking(UUID id) {
         return mvc.get().uri("/bookings/" + id)
                 .exchange();
+    }
+
+    private MvcTestResult deleteBooking(String uri) {
+        return mvc.delete().uri(uri).exchange();
     }
 }

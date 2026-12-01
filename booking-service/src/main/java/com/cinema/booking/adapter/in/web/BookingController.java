@@ -1,6 +1,7 @@
 package com.cinema.booking.adapter.in.web;
 
 import com.cinema.booking.application.port.in.BookingQueryUseCase;
+import com.cinema.booking.application.port.in.CancelBookingUseCase;
 import com.cinema.booking.application.port.in.HoldSeatsUseCase;
 import com.cinema.booking.application.query.BookingView;
 import com.cinema.booking.domain.model.booking.BookingId;
@@ -17,10 +18,12 @@ class BookingController {
 
     private final HoldSeatsUseCase holdSeatsUseCase;
     private final BookingQueryUseCase queryBooking;
+    private final CancelBookingUseCase cancelBooking;
 
-    public BookingController(HoldSeatsUseCase holdSeatsUseCase, BookingQueryUseCase queryBooking) {
+    public BookingController(HoldSeatsUseCase holdSeatsUseCase, BookingQueryUseCase queryBooking, CancelBookingUseCase cancelBooking) {
         this.holdSeatsUseCase = holdSeatsUseCase;
         this.queryBooking = queryBooking;
+        this.cancelBooking = cancelBooking;
     }
 
     @PostMapping
@@ -32,5 +35,11 @@ class BookingController {
     @GetMapping("/{id}")
     BookingView get(@PathVariable UUID id) {
         return queryBooking.get(new BookingId(id));
+    }
+
+    @DeleteMapping("/{id}")
+    ResponseEntity<Void> cancel(@PathVariable UUID id) {
+        cancelBooking.cancel(new BookingId(id));
+        return ResponseEntity.noContent().build();
     }
 }
