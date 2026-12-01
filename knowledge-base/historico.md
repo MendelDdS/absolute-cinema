@@ -534,3 +534,33 @@ Cada dia tem as seções: **Feito**, **Decisões**, **Conceitos estudados**, **P
 - Aviso do Mockito sobre carregamento dinâmico de agente: configurar `-javaagent` no surefire.
 - Testes de integração de filmes e salas, se valer a pena.
 - Pendências antigas: asserts extras em `failsWhenRoomNotFound`; renomear `acceptTitleAtMaxLength`; teste de "não encontrado" em `SessionQueryService.get`; UUID v7; nome do `transaction-service`.
+
+## 2026-12-01
+
+### Feito
+- 7.5, Parte 1 (domínio, commit de 27/11): `Booking.cancel()` (só a partir de `HELD`; em `CANCELLED` não faz nada) e `InvalidBookingStateException extends DomainException`, que o `expire` também passou a usar nos seus dois erros. Decisões da 7.5 no plano. 94 testes.
+- 7.5, Parte 2 (persistência): `findByIdForUpdate` na porta, no fake (delega ao `findById`) e no adapter (`SELECT * FROM bookings WHERE id = :id FOR UPDATE`, `MANDATORY`). Teste com duas conexões: enquanto o cancelamento segura a trava, o job (`SKIP LOCKED`) não vê a reserva; depois, vê. 98 testes.
+
+### Problemas e soluções
+- **51 testes de integração com "ApplicationContext failure threshold exceeded":** o Docker Desktop estava parado (`failed to connect to the docker API`). Sem Docker, o Testcontainers não sobe o Postgres e o Kafka, e todo teste que carrega o contexto falha antes de rodar. Só a primeira classe mostra a causa; as outras mostram o "threshold".
+
+### Conceitos estudados
+- **`MANDATORY` só verifica, não abre transação:** como o `Objects.requireNonNull`, falha na hora se a precondição faltar. Sem anotação ou com `REQUIRED`, o `SELECT ... FOR UPDATE` trava e solta antes do `save` (erro silencioso, que só aparece como *lost update* em produção). Critério: "se este método rodar numa transação própria, que termina quando ele retorna, o resultado continua correto?" Se não, `MANDATORY`. Usar em travas pessimistas e em gravações que precisam ser confirmadas junto com outras (outbox na 7.6); não usar em `save`/`findById`, que funcionam sozinhos.
+- **`DELETE` idempotente (RFC 9110):** repetir o pedido tem o mesmo efeito; por isso cancelar o que já está cancelado devolve sucesso, e não erro.
+- **409 × 400:** 409 quando o pedido é válido mas conflita com o estado atual do recurso; 400 quando os dados são inválidos.
+- **`FOR UPDATE` com `LEFT JOIN`:** o Postgres não trava o lado opcional de um outer join; por isso a busca com trava não usa o `@EntityGraph` e carrega os assentos numa segunda consulta.
+- **Teste de trava com duas conexões:** `CompletableFuture.supplyAsync(...)` roda o job em outra thread (outra transação, outra conexão do pool) enquanto a transação do teste segura a trava; o `.join()` espera o resultado.
+
+### Decisões
+- As da 7.5 estão no plano (seção 7): cancelar só de `HELD`, sem checar prazo, idempotente, 409 para transição inválida, `DELETE` → 204 sem apagar a linha, busca com trava em SQL nativo.
+
+### Pendências
+- 7.5, Parte 3 (caso de uso `CancelBookingUseCase` + `CancelBookingService`) e Parte 4 (`DELETE /bookings/{id}` + handler do 409).
+- Opcional: índice parcial `bookings (expires_at) WHERE status = 'HELD'` para a busca do job, se o volume crescer.
+- Opcional: teste de conflito parcial (`[A1, A2, B2, Z2]` × `[Z2]`) na classe de concorrência.
+- Ao consumir um tópico novo (7.6), criar também o `<tópico>.dlq`.
+- Exercício `returnsEmptyForUnknownSession` no `SessionPersistenceAdapterIntegrationTest`.
+- Seção 10: limpeza das linhas publicadas do outbox.
+- Aviso do Mockito sobre carregamento dinâmico de agente: configurar `-javaagent` no surefire.
+- Testes de integração de filmes e salas, se valer a pena.
+- Pendências antigas: asserts extras em `failsWhenRoomNotFound`; renomear `acceptTitleAtMaxLength`; teste de "não encontrado" em `SessionQueryService.get`; UUID v7; nome do `transaction-service`.
