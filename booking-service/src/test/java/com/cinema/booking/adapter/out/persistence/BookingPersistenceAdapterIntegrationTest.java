@@ -24,7 +24,10 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.Supplier;
 
 import static org.assertj.core.api.Assertions.*;
 
@@ -140,6 +143,52 @@ class BookingPersistenceAdapterIntegrationTest extends IntegrationTest {
     void requiresTransactionToFindExpiredHolds() {
         assertThatThrownBy(() -> bookings.findExpiredHolds(NOW, 10))
                 .isInstanceOf(IllegalTransactionStateException.class);
+    }
+
+    @Test
+    @DisplayName("deve carregar a reserva com trava")
+    void findsBookingForUpdate() {
+        Booking booking = booking(BookingStatus.HELD, "A1", "B1");
+        bookings.save(booking);
+
+        Optional<Booking> found = tx.execute(status -> bookings.findByIdForUpdate(booking.getId()));
+
+        assertThat(found).hasValueSatisfying(b -> {
+            assertThat(b.getStatus()).isEqualTo(BookingStatus.HELD);
+            assertThat(b.getSeats()).extracting(SeatCode::value).containsExactlyInAnyOrder("A1", "B1");
+        });
+    }
+
+    @Test
+    @DisplayName("deve devolver vazio ao carregar com trava uma reserva inexistente")
+    void returnsEmptyForUnknownBookingForUpdate() {
+        Optional<Booking> found = tx.execute(status -> bookings.findByIdForUpdate(BookingId.generate()));
+
+        assertThat(found).isEmpty();
+    }
+
+    @Test
+    @DisplayName("deve exigir uma transação ao carregar a reserva com trava")
+    void requiresTransactionToFindForUpdate() {
+        assertThatThrownBy(() -> bookings.findByIdForUpdate(BookingId.generate()))
+                .isInstanceOf(IllegalTransactionStateException.class);
+    }
+
+    @Test
+    @DisplayName("o job de expiração deve pular a reserva travada por outra transação")
+    void expirationJobSkipsBookingLockedForUpdate() {
+        Booking held = booking(BookingStatus.HELD, NOW.minusSeconds(60), "A1");
+        bookings.save(held);
+        Supplier<List<Booking>> job = () -> tx.execute(status -> bookings.findExpiredHolds(NOW, 10));
+
+        List<Booking> seenWhileLocked = tx.execute(status -> {
+            bookings.findByIdForUpdate(held.getId()).orElseThrow();
+            return CompletableFuture.supplyAsync(job).join();
+        });
+        List<Booking> seenAfter = job.get();
+
+        assertThat(seenWhileLocked).isEmpty();
+        assertThat(seenAfter).extracting(Booking::getId).containsExactly(held.getId());
     }
 
     private Booking booking(BookingStatus status, String... seats) {

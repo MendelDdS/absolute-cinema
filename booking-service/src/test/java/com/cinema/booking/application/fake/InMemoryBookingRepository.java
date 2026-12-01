@@ -31,6 +31,11 @@ public class InMemoryBookingRepository implements BookingRepository {
                 .toList();
     }
 
+    @Override
+    public Optional<Booking> findByIdForUpdate(BookingId id) {
+        return findById(id);
+    }
+
     public int count() {
         return store.size();
     }

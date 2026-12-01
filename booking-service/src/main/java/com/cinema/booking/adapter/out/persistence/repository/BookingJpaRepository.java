@@ -18,6 +18,9 @@ public interface BookingJpaRepository extends JpaRepository<BookingJpaEntity, UU
     @EntityGraph(attributePaths = "seats")
     Optional<BookingJpaEntity> findById(@NonNull UUID id);
 
+    @Query(value = "SELECT * FROM bookings WHERE id = :id FOR UPDATE", nativeQuery = true)
+    Optional<BookingJpaEntity> findByIdForUpdate(@Param("id") UUID id);
+
     @Query(value = """
             SELECT * FROM bookings
             WHERE status = 'HELD' AND expires_at <= :now

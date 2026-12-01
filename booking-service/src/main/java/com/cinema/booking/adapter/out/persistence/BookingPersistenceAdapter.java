@@ -54,4 +54,10 @@ public class BookingPersistenceAdapter implements BookingRepository {
                 .map(mapper::toDomain)
                 .toList();
     }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Optional<Booking> findByIdForUpdate(BookingId id) {
+        return jpaRepository.findByIdForUpdate(id.value()).map(mapper::toDomain);
+    }
 }

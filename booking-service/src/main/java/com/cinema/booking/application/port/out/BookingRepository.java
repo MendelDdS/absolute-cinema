@@ -17,4 +17,10 @@ public interface BookingRepository {
      * Trava as reservas devolvidas até o fim da transação e pula as que outra transação já travou.
      */
     List<Booking> findExpiredHolds(Instant now, int limit);
+
+    /**
+     * Carrega a reserva e trava a linha até o fim da transação, para que nenhuma outra transição
+     * (incluindo o job de expiração) a altere no meio. Exige uma transação ativa.
+     */
+    Optional<Booking> findByIdForUpdate(BookingId id);
 }
