@@ -5,6 +5,8 @@ import com.cinema.catalog.adapter.out.kafka.message.SessionScheduledMessage;
 import com.cinema.catalog.application.port.out.SessionEventPublisher;
 import com.cinema.catalog.domain.model.session.SessionScheduled;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.util.UUID;
@@ -20,6 +22,7 @@ class OutboxSessionEventPublisher implements SessionEventPublisher {
     }
 
     @Override
+    @Transactional(propagation = Propagation.MANDATORY)
     public void publish(SessionScheduled event) {
         SessionScheduledMessage message = SessionScheduledMessage.from(event);
         repository.save(new OutboxEventJpaEntity(
