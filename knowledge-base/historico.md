@@ -570,3 +570,34 @@ Cada dia tem as seções: **Feito**, **Decisões**, **Conceitos estudados**, **P
 - Aviso do Mockito sobre carregamento dinâmico de agente: configurar `-javaagent` no surefire.
 - Testes de integração de filmes e salas, se valer a pena.
 - Pendências antigas: asserts extras em `failsWhenRoomNotFound`; renomear `acceptTitleAtMaxLength`; teste de "não encontrado" em `SessionQueryService.get`; UUID v7; nome do `transaction-service`.
+
+## 2026-12-02
+
+### Feito
+- 7.6 dividida em 7.6a (solicitação do pagamento) e 7.6b (resultado). Decisões da 7.6a no plano.
+- 7.6a, Parte 1 (domínio): `Booking.requestPayment(Session, Clock)` passa de `HELD` para `PAYMENT_PENDING` antes do prazo e devolve o evento `PaymentRequested(bookingId, amount, occurredAt)`; o valor é `session.getPrice().times(seats.size())`, com `Money.times(int)` novo. Sessão diferente da reserva lança `IllegalArgumentException`; status diferente de `HELD` ou prazo vencido lançam `InvalidBookingStateException`. 113 testes.
+
+### Problemas e soluções
+- **`rejectsPaymentAtDeadline` falhando:** o domínio usava `occurredAt.isAfter(expiresAt)`, que aceita o pagamento no instante exato do prazo. Trocado por `!occurredAt.isBefore(expiresAt)`, a mesma borda do `expire` e da busca do job ("vence no instante exato").
+- **`sessionId != session.getId()`:** compara referências, e não valores. Passava nos testes porque a reserva e a sessão usavam o mesmo objeto de ID; com a sessão carregada separadamente (o caso real, vindo do banco), toda solicitação seria recusada. O teste `requestsPaymentWithSessionLoadedSeparately` cria um `SessionId` novo com o mesmo UUID e pega o erro.
+- **Edição não salva no IntelliJ:** a conferência leu o arquivo do disco e não achou o teste; o arquivo ainda não tinha sido gravado.
+
+### Conceitos estudados
+- **`equals` × `==`/`!=`:** em objetos, `==` compara se são o mesmo objeto na memória. Records (IDs, `Money`) comparam valores com `equals`. Enums podem usar `==`, porque cada constante existe uma vez só.
+- **`hasMessage` × `hasMessageContaining`:** o primeiro exige a mensagem inteira, e o teste quebra a cada ajuste de texto; o segundo confere só o trecho que importa (o status atual, "venceu").
+- **409 × 500 para erro de programação:** transição inválida (pagar o que não está em `HELD`) é conflito com o estado do recurso, e o cliente pode provocar; sessão diferente da reserva só acontece por bug no service, por isso é `IllegalArgumentException` e não tem handler próprio.
+
+### Decisões
+- As da 7.6a estão no plano (seção 7): o domínio devolve o evento, valor = preço × assentos, só de `HELD` e antes do prazo, repetir o pedido dá 409, resposta 202 + `Location`, outbox próprio com o publisher em `MANDATORY`.
+
+### Pendências
+- 7.6a: Parte 2 (outbox), Parte 3 (`RequestPaymentService`) e Parte 4 (`POST /bookings/{id}/payment` → 202). Depois, 7.6b.
+- Timeout de `PAYMENT_PENDING` (reserva presa se o resultado do pagamento nunca chegar).
+- Opcional: índice parcial `bookings (expires_at) WHERE status = 'HELD'` para a busca do job, se o volume crescer.
+- Opcional: teste de conflito parcial (`[A1, A2, B2, Z2]` × `[Z2]`) na classe de concorrência.
+- Ao consumir um tópico novo (7.6b), criar também o `<tópico>.dlq`.
+- Exercício `returnsEmptyForUnknownSession` no `SessionPersistenceAdapterIntegrationTest`.
+- Seção 10: limpeza das linhas publicadas do outbox.
+- Aviso do Mockito sobre carregamento dinâmico de agente: configurar `-javaagent` no surefire.
+- Testes de integração de filmes e salas, se valer a pena.
+- Pendências antigas: asserts extras em `failsWhenRoomNotFound`; renomear `acceptTitleAtMaxLength`; teste de "não encontrado" em `SessionQueryService.get`; UUID v7; nome do `transaction-service`.
