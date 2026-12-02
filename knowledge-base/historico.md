@@ -596,6 +596,7 @@ Cada dia tem as seções: **Feito**, **Decisões**, **Conceitos estudados**, **P
 - **`MANDATORY` não é necessário para funcionar, é proteção:** como um `requireNonNull`, não muda nada no caminho certo; transforma o esquecimento de um `@Transactional` no service em erro imediato, em vez de evento gravado sem a mudança de status.
 - **Porta de saída × adapter:** a `application` declara a interface (`BookingEventPublisher`), porque o ArchUnit a proíbe de conhecer outbox, JPA ou Kafka; o adapter implementa, e o Spring injeta. Mesmo papel do `BookingRepository`.
 - **Evento do domínio × mensagem:** `PaymentRequested` usa tipos do domínio; `PaymentRequestedMessage` é o contrato com outro serviço, com tipos simples para JSON. Separados, o domínio muda sem quebrar o consumidor.
+- **Onde fica o `@Transactional` (convenção do projeto):** services de leitura (`*QueryService`) levam `@Transactional(readOnly = true)` na classe: todo método deles é leitura, e qualquer método novo herda o `readOnly`. Services de escrita (um caso de uso por classe) levam `@Transactional` no método: quem lê o método vê ali que ele é atômico. O critério é leitura × escrita, não o número de métodos.
 - **Teste com consumer Kafka:** `KafkaTestUtils.consumerProps` + `KafkaConnectionDetails` (endereço do Testcontainers); o `poll(500 ms)` espera até 500 ms por mensagens a cada busca, e o `await().atMost(15 s)` repete a busca até a mensagem chegar ou o limite estourar. O 1 s é o intervalo do relay (`fixedDelay = 1000`), não do teste.
 
 ### Decisões
