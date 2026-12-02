@@ -576,22 +576,36 @@ Cada dia tem as seções: **Feito**, **Decisões**, **Conceitos estudados**, **P
 ### Feito
 - 7.6 dividida em 7.6a (solicitação do pagamento) e 7.6b (resultado). Decisões da 7.6a no plano.
 - 7.6a, Parte 1 (domínio): `Booking.requestPayment(Session, Clock)` passa de `HELD` para `PAYMENT_PENDING` antes do prazo e devolve o evento `PaymentRequested(bookingId, amount, occurredAt)`; o valor é `session.getPrice().times(seats.size())`, com `Money.times(int)` novo. Sessão diferente da reserva lança `IllegalArgumentException`; status diferente de `HELD` ou prazo vencido lançam `InvalidBookingStateException`. 113 testes.
+- 7.6a, Parte 2 (outbox): cópia do outbox do catalog (`V4__create_outbox.sql`, `OutboxEventJpaEntity`, `OutboxJpaRepository`, `OutboxRelay`); porta `BookingEventPublisher` e adapter `OutboxBookingEventPublisher` com `MANDATORY`; contrato `PaymentRequestedMessage(bookingId, amount, occurredAt)`; tópico `booking.payment.requested` em `PublishedTopics` (`adapter/out/kafka`), criado por `NewTopic` no `KafkaConfig`. `OutboxRelayIntegrationTest`: a mensagem chega ao tópico com chave, header e conteúdo; publicar fora de transação lança `IllegalTransactionStateException`. 115 testes.
+- Catalog: `MANDATORY` também no `OutboxSessionEventPublisher` (56 testes passando).
 
 ### Problemas e soluções
 - **`rejectsPaymentAtDeadline` falhando:** o domínio usava `occurredAt.isAfter(expiresAt)`, que aceita o pagamento no instante exato do prazo. Trocado por `!occurredAt.isBefore(expiresAt)`, a mesma borda do `expire` e da busca do job ("vence no instante exato").
 - **`sessionId != session.getId()`:** compara referências, e não valores. Passava nos testes porque a reserva e a sessão usavam o mesmo objeto de ID; com a sessão carregada separadamente (o caso real, vindo do banco), toda solicitação seria recusada. O teste `requestsPaymentWithSessionLoadedSeparately` cria um `SessionId` novo com o mesmo UUID e pega o erro.
 - **Edição não salva no IntelliJ:** a conferência leu o arquivo do disco e não achou o teste; o arquivo ainda não tinha sido gravado.
+- **Publisher copiado do catalog sem adaptar:** os imports `com.cinema.catalog...` não compilam no booking (projeto Maven separado). Depois de adaptado, sobrou o `eventType` `"SessionScheduled"`, pego pelo teste do relay (`expected: "PaymentRequested" but was: "SessionScheduled"`).
+- **JSONB reformata o payload:** a comparação de texto `contains("\"amount\":60.00")` falhou porque o Postgres devolve `{"amount": 60.00, ...}` (com espaço e chaves reordenadas). O teste converte o JSON de volta para `PaymentRequestedMessage` e compara o objeto.
+- **Rename do IntelliJ de novo no histórico e no plano:** ao renomear para `OutboxBookingEventPublisher`, a opção "Search in comments and strings" trocou as menções ao publisher do catalog. Desfeito.
 
 ### Conceitos estudados
 - **`equals` × `==`/`!=`:** em objetos, `==` compara se são o mesmo objeto na memória. Records (IDs, `Money`) comparam valores com `equals`. Enums podem usar `==`, porque cada constante existe uma vez só.
 - **`hasMessage` × `hasMessageContaining`:** o primeiro exige a mensagem inteira, e o teste quebra a cada ajuste de texto; o segundo confere só o trecho que importa (o status atual, "venceu").
 - **409 × 500 para erro de programação:** transição inválida (pagar o que não está em `HELD`) é conflito com o estado do recurso, e o cliente pode provocar; sessão diferente da reserva só acontece por bug no service, por isso é `IllegalArgumentException` e não tem handler próprio.
+- **Por que outbox:** banco e Kafka não participam da mesma transação. Enviando direto no service, um commit que falha depois do envio gera cobrança de pagamento não registrado; um Kafka fora do ar depois do commit deixa a reserva em `PAYMENT_PENDING` sem mensagem. Com o outbox, a mensagem vira uma linha na mesma transação, e o relay envia depois, tentando de novo até conseguir.
+- **Transação associada à thread:** o publisher não conhece o service, mas participa da transação dele. O proxy do `@Transactional` abre a transação e a associa à thread; todo `save` chamado nessa thread verifica se há uma e participa dela. Sem `MANDATORY`, se ninguém abriu, o `save` abre a sua em silêncio.
+- **`MANDATORY` não é necessário para funcionar, é proteção:** como um `requireNonNull`, não muda nada no caminho certo; transforma o esquecimento de um `@Transactional` no service em erro imediato, em vez de evento gravado sem a mudança de status.
+- **Porta de saída × adapter:** a `application` declara a interface (`BookingEventPublisher`), porque o ArchUnit a proíbe de conhecer outbox, JPA ou Kafka; o adapter implementa, e o Spring injeta. Mesmo papel do `BookingRepository`.
+- **Evento do domínio × mensagem:** `PaymentRequested` usa tipos do domínio; `PaymentRequestedMessage` é o contrato com outro serviço, com tipos simples para JSON. Separados, o domínio muda sem quebrar o consumidor.
+- **Teste com consumer Kafka:** `KafkaTestUtils.consumerProps` + `KafkaConnectionDetails` (endereço do Testcontainers); o `poll(500 ms)` espera até 500 ms por mensagens a cada busca, e o `await().atMost(15 s)` repete a busca até a mensagem chegar ou o limite estourar. O 1 s é o intervalo do relay (`fixedDelay = 1000`), não do teste.
 
 ### Decisões
 - As da 7.6a estão no plano (seção 7): o domínio devolve o evento, valor = preço × assentos, só de `HELD` e antes do prazo, repetir o pedido dá 409, resposta 202 + `Location`, outbox próprio com o publisher em `MANDATORY`.
+- **Constantes do tópico publicado em `adapter/out/kafka/PublishedTopics`**, e não no `KafkaTopics` de `adapter/in/kafka`: o adapter de saída não depende do de entrada, e nomes diferentes evitam o nome completo no `KafkaConfig`, que usa os dois.
+- **`MANDATORY` levado ao catalog** em commit separado: o catalog funcionava só porque o único service que publica tem `@Transactional`.
 
 ### Pendências
-- 7.6a: Parte 2 (outbox), Parte 3 (`RequestPaymentService`) e Parte 4 (`POST /bookings/{id}/payment` → 202). Depois, 7.6b.
+- 7.6a: Parte 3 (`RequestPaymentService`, com fake do publisher) e Parte 4 (`POST /bookings/{id}/payment` → 202). Depois, 7.6b.
+- Catalog: teste `requiresTransactionToPublish` para o `OutboxSessionEventPublisher`.
 - Timeout de `PAYMENT_PENDING` (reserva presa se o resultado do pagamento nunca chegar).
 - Opcional: índice parcial `bookings (expires_at) WHERE status = 'HELD'` para a busca do job, se o volume crescer.
 - Opcional: teste de conflito parcial (`[A1, A2, B2, Z2]` × `[Z2]`) na classe de concorrência.
