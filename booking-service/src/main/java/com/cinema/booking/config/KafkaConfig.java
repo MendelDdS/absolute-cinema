@@ -1,6 +1,7 @@
 package com.cinema.booking.config;
 
 import com.cinema.booking.adapter.in.kafka.KafkaTopics;
+import com.cinema.booking.adapter.out.kafka.PublishedTopics;
 import com.cinema.booking.domain.exception.DomainException;
 import org.apache.kafka.clients.admin.NewTopic;
 import org.apache.kafka.common.TopicPartition;
@@ -31,5 +32,13 @@ public class KafkaConfig {
         DefaultErrorHandler handler = new DefaultErrorHandler(recoverer, new FixedBackOff(RETRY_INTERVAL_MS, MAX_RETRIES));
         handler.addNotRetryableExceptions(JacksonException.class, IllegalArgumentException.class, DomainException.class);
         return handler;
+    }
+
+    @Bean
+    NewTopic paymentRequestedTopic() {
+        return TopicBuilder.name(PublishedTopics.PAYMENT_REQUESTED)
+                .partitions(3)
+                .replicas(1)
+                .build();
     }
 }
