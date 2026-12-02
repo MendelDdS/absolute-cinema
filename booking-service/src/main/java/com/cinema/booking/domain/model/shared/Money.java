@@ -19,4 +19,9 @@ public record Money (BigDecimal amount){
     public static Money of(String value) {
         return new Money(new BigDecimal(value));
     }
+
+    public Money times(int quantity) {
+        BigDecimal totalPrice = amount.multiply(BigDecimal.valueOf(quantity));
+        return new Money(totalPrice);
+    }
 }

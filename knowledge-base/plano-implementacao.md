@@ -222,7 +222,9 @@ Cada fatia usa a anterior:
 4. **7.3 Mapa de assentos ✅:** `GET /sessions/{id}/seats` com status.
 5. **7.4 Expiração de holds ✅:** job com `Clock`.
 6. **7.5 Cancelamento ✅:** `DELETE /bookings/{id}`.
-7. **7.6 Pagamento:** `POST /bookings/{id}/payment` → `PaymentRequested` via outbox; consumer de `PaymentApproved/Rejected` → `CONFIRMED`/`CANCELLED` + `BookingConfirmed`.
+7. **7.6 Pagamento**, em duas metades:
+   - **7.6a Solicitação:** `POST /bookings/{id}/payment` → `PAYMENT_PENDING` + `PaymentRequested` via outbox.
+   - **7.6b Resultado:** consumer de `PaymentApproved/Rejected` → `CONFIRMED`/`CANCELLED` + `BookingConfirmed`.
 
 ### Decisões da 7.1 (✅ decidido)
 - **Sem biblioteca compartilhada entre serviços:** o booking tem a sua própria cópia de `Money`, `DomainException` e do contrato da mensagem. Uma lib comum acoplaria versões e deploys; o custo é duplicar classes pequenas.
@@ -269,6 +271,18 @@ Cada fatia usa a anterior:
 - **`DELETE /bookings/{id}` → 204, sem apagar a linha:** a reserva fica com `CANCELLED` (o `GET` continua mostrando). Alternativa descartada: `POST /bookings/{id}/cancel` (o plano já previa o `DELETE`, e para o cliente o hold deixa de existir).
 - **Carga com trava: `findByIdForUpdate` em SQL nativo (`SELECT ... FOR UPDATE`) com `Propagation.MANDATORY`**, como o `findExpiredHolds`: o SQL fica explícito, e a trava sem transação seria solta na hora (autocommit). Alternativa descartada: `@Lock(PESSIMISTIC_WRITE)` no `findById` com `@EntityGraph`, que junta `booking_seats` com `LEFT JOIN` (o Postgres não aceita `FOR UPDATE` no lado opcional de um outer join).
 - **Ordem das partes:** domínio → persistência → caso de uso → web.
+
+### Decisões da 7.6a (✅ decidido)
+- **7.6 dividida em duas metades:** a solicitação (7.6a) funciona e é testável sozinha (a mensagem chega ao tópico); o resultado (7.6b) depende de um tópico do transactions, que ainda não existe. Cada metade fecha com a suíte verde.
+- **`Booking.requestPayment(Session, Clock)` muda o status e devolve o evento `PaymentRequested`:** a transição e o evento não podem existir um sem o outro; devolvendo o evento, não há como mudar o status sem gerá-lo. No catalog, o evento é montado no service (`SessionScheduled.of`) porque a criação da sessão não é uma transição de status.
+- **O valor é calculado no domínio: preço da sessão × número de assentos** (`Money.times(int)`). A `Session` entra no método por isso (o `Booking` guarda só o `SessionId`, 3.3). Sessão diferente da reserva = `IllegalArgumentException` (erro de programação → 500, não erro do cliente).
+- **Só a partir de `HELD` e antes do prazo** (`now < expiresAt`; no instante exato já venceu, a mesma borda do `expire`). Depois do prazo, a reserva continua `HELD` até o job expirá-la. Status é conferido antes do prazo, para a mensagem dizer o status quando os dois falham.
+- **Repetir o pedido dá 409, e não sucesso:** o `POST` não é idempotente no HTTP, e tratá-lo como tal exigiria distinguir o primeiro pedido (gera evento) da repetição (não gera). Quem perdeu a resposta consulta o `GET /bookings/{id}`. O transactions também deduplica pelo `bookingId` (seção 8).
+- **Resposta `202 Accepted` + `Location: /bookings/{id}`:** o pagamento é processado depois, por outro serviço; o cliente acompanha o status pelo `GET`.
+- **Contrato `PaymentRequestedMessage(bookingId, amount, occurredAt)`:** só o que o transactions precisa (chave de idempotência e valor). Moeda implícita (BRL), como no `Money`. Sem dados de cartão: num sistema real, o pagamento usaria um token do provedor; o gateway aqui é simulado.
+- **Outbox próprio no booking**, cópia do catalog (sem biblioteca compartilhada, 7.1): `V4__create_outbox.sql`, entidade, repositório, relay e publisher. Diferença: o publisher usa `Propagation.MANDATORY` (o evento só pode ser gravado na transação da mudança de status).
+- **Sem prazo para `PAYMENT_PENDING` por ora:** o job só expira `HELD`; se o transactions nunca responder, os assentos ficam presos. Pendência: timeout de pagamento.
+- **Ordem das partes:** domínio → outbox → caso de uso → web.
 
 ### Domínio
 - `Booking` (agregado): `HELD` → `PAYMENT_PENDING` → `CONFIRMED`; `HELD` → `EXPIRED`; `PAYMENT_PENDING` → `CANCELLED`; `HELD` → `CANCELLED`

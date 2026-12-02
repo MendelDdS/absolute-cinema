@@ -78,6 +78,27 @@ public class Booking {
         status = BookingStatus.CANCELLED;
     }
 
+    public PaymentRequested requestPayment(Session session, Clock clock) {
+        Instant occurredAt = clock.instant();
+
+        if (!sessionId.equals(session.getId())) {
+            throw new IllegalArgumentException("A sessão não é a mesma da reserva");
+        }
+
+        if (status != BookingStatus.HELD) {
+            throw new InvalidBookingStateException(
+                    "Só reservas em HELD podem ser pagas (status atual: " + status + ")"
+            );
+        }
+        if (!occurredAt.isBefore(expiresAt)) {
+            throw new InvalidBookingStateException("O prazo da reserva venceu");
+        }
+
+        status = BookingStatus.PAYMENT_PENDING;
+
+        return new PaymentRequested(id, session.getPrice().times(seats.size()), occurredAt);
+    }
+
     public static Booking restore(BookingId id, SessionId sessionId, List<SeatCode> seats,
                                   BookingStatus status, Instant expiresAt) {
         return new Booking(id, sessionId, seats, status, expiresAt);

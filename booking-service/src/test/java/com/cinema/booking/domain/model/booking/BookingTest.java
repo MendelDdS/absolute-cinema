@@ -135,6 +135,72 @@ class BookingTest {
                 .hasMessageContaining(status.name());
     }
 
+    @Test
+    @DisplayName("deve aceitar pedido de pagamento para uma reserva em HELD")
+    void requestsPaymentForHeldBooking() {
+        Booking booking = Booking.hold(session, List.of(new SeatCode("A1"), new SeatCode("B1")),
+                HOLD, ONE_HOUR_BEFORE);
+        Instant paidAt = Instant.parse("2030-01-10T21:05:00Z");
+
+        PaymentRequested paymentRequested = booking.requestPayment(session, Clock.fixed(paidAt, ZoneOffset.UTC));
+
+        assertThat(booking.getStatus()).isEqualTo(BookingStatus.PAYMENT_PENDING);
+        assertThat(paymentRequested).isEqualTo(new PaymentRequested(booking.getId(), Money.of("60.00"), paidAt));
+    }
+
+    @Test
+    @DisplayName("deve rejeitar pagamento no vencimento da reserva")
+    void rejectsPaymentAtDeadline() {
+        Booking booking = Booking.hold(session, List.of(new SeatCode("A1"), new SeatCode("B1")),
+                HOLD, ONE_HOUR_BEFORE);
+        Instant paidAt = Instant.parse("2030-01-10T21:10:00Z");
+
+        assertThatThrownBy(() -> booking.requestPayment(session, Clock.fixed(paidAt, ZoneOffset.UTC)))
+                .isInstanceOf(InvalidBookingStateException.class)
+                .hasMessageContaining("venceu");
+
+        assertThat(booking.getStatus()).isEqualTo(BookingStatus.HELD);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = BookingStatus.class, names = {"PAYMENT_PENDING", "CONFIRMED", "EXPIRED", "CANCELLED"})
+    @DisplayName("deve rejeitar o pagamento de reserva fora de HELD")
+    void rejectsPaymentWhenNotHeld(BookingStatus status) {
+        Booking booking = restored(status);
+        Instant paidAt = Instant.parse("2030-01-10T21:00:00Z");
+
+        assertThatThrownBy(() -> booking.requestPayment(session, Clock.fixed(paidAt, ZoneOffset.UTC)))
+                .isInstanceOf(InvalidBookingStateException.class)
+                .hasMessageContaining(status.name());
+    }
+
+    @Test
+    @DisplayName("deve rejeitar o pagamento de uma reserva de outra sessão")
+    void rejectsPaymentWithAnotherSession() {
+        Booking booking = restored(BookingStatus.HELD);
+        Instant paidAt = Instant.parse("2030-01-10T21:00:00Z");
+        Session secondSession = Session.restore(
+                new SessionId(UUID.randomUUID()), STARTS_AT, Money.of("30.00"),
+                List.of(new SeatCode("A1"), new SeatCode("A2"), new SeatCode("B1"))
+        );
+
+        assertThatThrownBy(() -> booking.requestPayment(secondSession, Clock.fixed(paidAt, ZoneOffset.UTC)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("A sessão não é a mesma da reserva");
+    }
+
+    @Test
+    @DisplayName("deve aceitar a sessão carregada separadamente, com o mesmo ID em outro objeto")
+    void requestsPaymentWithSessionLoadedSeparately() {
+        Booking booking = Booking.restore(BookingId.generate(), new SessionId(session.getId().value()),
+                List.of(new SeatCode("A1")), BookingStatus.HELD, Instant.parse("2030-01-10T21:10:00Z"));
+        Instant paidAt = Instant.parse("2030-01-10T21:05:00Z");
+
+        booking.requestPayment(session, Clock.fixed(paidAt, ZoneOffset.UTC));
+
+        assertThat(booking.getStatus()).isEqualTo(BookingStatus.PAYMENT_PENDING);
+    }
+
     private Booking restored(BookingStatus status) {
         return Booking.restore(BookingId.generate(), session.getId(), List.of(new SeatCode("A1")),
                 status, Instant.parse("2030-01-10T21:10:00Z"));
