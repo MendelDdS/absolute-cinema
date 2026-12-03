@@ -616,3 +616,19 @@ Cada dia tem as seções: **Feito**, **Decisões**, **Conceitos estudados**, **P
 - Aviso do Mockito sobre carregamento dinâmico de agente: configurar `-javaagent` no surefire.
 - Testes de integração de filmes e salas, se valer a pena.
 - Pendências antigas: asserts extras em `failsWhenRoomNotFound`; renomear `acceptTitleAtMaxLength`; teste de "não encontrado" em `SessionQueryService.get`; UUID v7; nome do `transaction-service`.
+
+## 2026-12-03
+
+### Feito
+- 7.6a, Parte 3 (caso de uso): `RequestPaymentUseCase` (recebe o `BookingId`) + `RequestPaymentService` (`@Transactional` no método): `findByIdForUpdate` → sessão por `booking.getSessionId()` → `booking.requestPayment(session, clock)` → `save` → `eventPublisher.publish(event)`. Reserva inexistente lança `BookingNotFoundException`; sessão inexistente, `IllegalStateException` (só acontece por inconsistência de dados). Fake `RecordingBookingEventPublisher` guarda os eventos publicados. 119 testes.
+
+### Problemas e soluções
+- **Teste com nome que prometia mais do que conferia:** `doesNotPublishWhenPaymentIsRejected` só verificava a exceção. Renomeado para `failsWithoutPublishingWhenBookingIsNotHeld`, com `assertThat(publisher.published()).isEmpty()`. "Pagamento rejeitado" fica reservado para a 7.6b (recusa pelo serviço de pagamento); aqui é a reserva que não está em `HELD`.
+
+### Conceitos estudados
+- **Assert que hoje não pode falhar:** o evento só existe se o domínio aceita a transição, então o "não publica" está garantido pela estrutura atual. O assert protege contra uma mudança futura (montar o evento antes de chamar o domínio, capturar a exceção) que deixaria o teste verde com a cobrança de uma reserva cancelada.
+- **Fake que guarda cópias:** como o `InMemoryBookingRepository` copia a reserva no `save` e no `findById`, conferir o status lido de volta prova que o service chamou o `save`.
+
+### Pendências
+- 7.6a: Parte 4 (`POST /bookings/{id}/payment` → 202 + `Location`). Depois, 7.6b.
+- As demais pendências de 2026-12-02 continuam abertas.
